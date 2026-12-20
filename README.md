@@ -25,6 +25,7 @@ The test command rebuilds and serves `dist/` automatically.
 ## Editor and learning features
 
 - **C Assist** provides local inline completions for common C keywords, library functions, and identifiers found in the workspace. Type a prefix, press `Ctrl+Space` to request a suggestion, `Tab` to accept, or `Esc` to dismiss. It is heuristic completion, not an AI model or a language server.
+- **Multiple C files**: Run uses the selected `.c` file as the entry point. Other workspace files are included as supporting files; when a different `.c` file is selected, `main.c` is omitted to avoid compiling an inactive program. Select `main.c` to run the default project entry point.
 - **Format** adjusts structural indentation while ignoring braces inside comments and string/character literals. It does not reflow expressions or replace `clang-format`.
 - **Lessons** includes starter programs and exact stdin/stdout tests. Choose Local Fallback for offline practice; it supports only a subset of C. GCC/Clang lesson checks use the remote compiler and send each test input through the Supabase proxy to Wandbox after consent.
 - **Import / Export** uses a versioned JSON workspace file. Imports are limited to 2 MB, 50 files, and 1 MB of combined source.

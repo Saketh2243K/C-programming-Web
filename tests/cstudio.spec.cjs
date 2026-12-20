@@ -58,6 +58,44 @@ test('requires informed consent before sending a workspace to the compile proxy'
   expect(requestHeaders.apikey).toBe(await page.evaluate(() => window.CSTUDIO_SUPABASE_CONFIG.publishableKey));
 });
 
+test('runs the selected C file as the entry point through the compile proxy', async ({ page }) => {
+  let payload;
+  await page.route('https://szxkhjnlqzselpzxtgff.supabase.co/functions/v1/compile', async route => {
+    payload = route.request().postDataJSON();
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ program_output: 'Hello from test.c\n', program_error: '', compiler_error: '', status: 0 }),
+    });
+  });
+
+  await page.locator('#new-file-btn').click();
+  await page.locator('#new-file-input').fill('test.c');
+  await page.locator('#new-file-input').press('Enter');
+  const source = '#include <stdio.h>\nint main(void) { puts("Hello from test.c"); return 0; }\n';
+  await page.locator('#code-input').fill(source);
+  await page.locator('#run-btn').click();
+  await expect(page.locator('#remote-consent-dialog')).toBeVisible();
+  await page.locator('#remote-consent-continue').click();
+
+  await expect(page.locator('#panel-output')).toContainText('Hello from test.c');
+  expect(payload.code).toBe(source);
+  expect(payload.codes.map(file => file.file)).not.toContain('main.c');
+  expect(payload.codes.map(file => file.file)).toEqual(expect.arrayContaining(['node.h', 'data.txt']));
+});
+
+test('runs the selected C file in the local fallback', async ({ page }) => {
+  await page.locator('#new-file-btn').click();
+  await page.locator('#new-file-input').fill('test.c');
+  await page.locator('#new-file-input').press('Enter');
+  await page.locator('#code-input').fill('#include <stdio.h>\nint main(void) { printf("Hello from test.c\\n"); return 0; }\n');
+  await page.locator('#compiler-select').selectOption('local');
+  await page.locator('#run-btn').click();
+
+  await expect(page.locator('#panel-output')).toContainText('Hello from test.c');
+  await expect(page.locator('#exit-badge')).toContainText('Exit 0');
+});
+
 test('shows proxy rate-limit responses without pretending the remote compile succeeded', async ({ page }) => {
   let requestCount = 0;
   await page.route('https://szxkhjnlqzselpzxtgff.supabase.co/functions/v1/compile', async route => {

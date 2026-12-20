@@ -1358,6 +1358,13 @@ int main(void) {
         </div>
       `;
     }
+
+    function getEntrySourceFile() {
+      return state.activeFile.toLowerCase().endsWith('.c')
+        ? state.activeFile
+        : 'main.c';
+    }
+
     async function executeCompilerOnce(stdinData) {
       const compiler = compilerSelect.value;
       const t0 = performance.now();
@@ -1377,9 +1384,10 @@ int main(void) {
         if (state.abortController) state.abortController.abort();
       }, 12000);
 
-      const primaryCode = state.files['main.c'] ?? '';
+      const primaryFile = getEntrySourceFile();
+      const primaryCode = state.files[primaryFile] ?? '';
       const extraCodes = Object.entries(state.files)
-        .filter(([name]) => name !== 'main.c')
+        .filter(([name]) => name !== primaryFile && !(primaryFile !== 'main.c' && name === 'main.c'))
         .map(([file, code]) => ({ file, code }));
 
       const options = buildCompilerOptions();
@@ -1459,7 +1467,7 @@ int main(void) {
     }
 
     function runLocalOnce(stdinData, t0) {
-      const rawCode = state.files['main.c'] || codeInput.value;
+      const rawCode = state.files[getEntrySourceFile()] || codeInput.value;
       const stdinTokens = (stdinData || '').trim() ? (stdinData || '').trim().split(/\s+/) : [];
       let stdinIdx = 0;
 
