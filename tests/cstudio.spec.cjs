@@ -29,6 +29,9 @@ test('builds and initializes the editor without runtime errors', async ({ page }
   await expect(page).toHaveTitle(/KRYTH CStudio/);
   await expect(page.locator('#app-brand-label')).toHaveText('KRYTH CStudio');
   expect(await page.locator('#app-logo').evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
+  expect(await page.locator('html').evaluate(element => getComputedStyle(element).fontSize)).toBe('17px');
+  expect(await page.locator('#code-input').evaluate(element => getComputedStyle(element).fontSize)).toBe('15px');
+  expect(await page.locator('#status-bar').evaluate(element => getComputedStyle(element).fontSize)).toBe('12px');
   await expect(page.locator('#code-input')).toHaveValue('');
   await expect(page.locator('#code-input')).toBeDisabled();
   await expect(page.locator('#file-list')).toContainText('No files yet');
