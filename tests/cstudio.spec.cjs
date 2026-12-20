@@ -152,6 +152,63 @@ test('runs the selected C file in the local fallback', async ({ page }) => {
   await expect(page.locator('#exit-badge')).toContainText('Exit 0');
 });
 
+test('identifies Wandbox container startup failures as infrastructure errors', async ({ page }) => {
+  await page.route('https://szxkhjnlqzselpzxtgff.supabase.co/functions/v1/compile', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        program_output: '',
+        program_error: 'Error: OCI runtime error: crun: clone: Resource temporarily unavailable',
+        compiler_error: '',
+        status: 126,
+      }),
+    });
+  });
+  await page.locator('[data-example="hello"]').click();
+  await page.locator('#run-btn').click();
+  await page.locator('#remote-consent-continue').click();
+
+  await expect(page.locator('#panel-output')).toContainText('Compiler Container Unavailable (Wandbox)');
+  await expect(page.locator('#panel-output')).not.toContainText('UndefinedBehaviorSanitizer');
+});
+
+test('still identifies source-located UBSan diagnostics', async ({ page }) => {
+  await page.route('https://szxkhjnlqzselpzxtgff.supabase.co/functions/v1/compile', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        program_output: '',
+        program_error: '',
+        compiler_error: 'prog.c:3:5: runtime error: signed integer overflow',
+        status: 1,
+      }),
+    });
+  });
+  await page.locator('[data-example="hello"]').click();
+  await page.locator('#run-btn').click();
+  await page.locator('#remote-consent-continue').click();
+
+  await expect(page.locator('#panel-output')).toContainText('UndefinedBehaviorSanitizer (UBSan) Warning/Error');
+});
+
+test('identifies external compiler timeouts separately from C errors', async ({ page }) => {
+  await page.route('https://szxkhjnlqzselpzxtgff.supabase.co/functions/v1/compile', async route => {
+    await route.fulfill({
+      status: 504,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'The external compiler service timed out.' }),
+    });
+  });
+  await page.locator('[data-example="hello"]').click();
+  await page.locator('#run-btn').click();
+  await page.locator('#remote-consent-continue').click();
+
+  await expect(page.locator('#panel-output')).toContainText('External Compiler Timed Out (Wandbox)');
+  await expect(page.locator('#panel-output')).not.toContainText('UndefinedBehaviorSanitizer');
+});
+
 test('shows proxy rate-limit responses without pretending the remote compile succeeded', async ({ page }) => {
   let requestCount = 0;
   await page.route('https://szxkhjnlqzselpzxtgff.supabase.co/functions/v1/compile', async route => {

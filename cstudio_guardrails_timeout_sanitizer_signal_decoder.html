@@ -1311,9 +1311,27 @@ int main(void) {
 
     function decodeExitAndSignals(exitCode, stderr, timedOut) {
       const text = stderr || '';
+      const code = Number(exitCode);
       const hasASan = /AddressSanitizer/i.test(text);
-      const hasUBSan = /undefined behavior|runtime error:/i.test(text);
+      const hasUBSan = /undefined behavior/i.test(text)
+        || /(?:^|\n)[^:\r\n]+:\d+:\d+:\s*runtime error:/i.test(text);
 
+      if (/OCI runtime error|crun: clone: Resource temporarily unavailable/i.test(text)) {
+        return {
+          tone: 'amber',
+          title: 'Compiler Container Unavailable (Wandbox)',
+          explanation: 'Wandbox could not start a compiler container. This is a temporary compiler-service issue, not a C error or rate-limit rejection.',
+          tip: 'Wait briefly and retry. Use Local Fallback for simple programs while the compiler service recovers.'
+        };
+      }
+      if (code === 504 || /external compiler service timed out/i.test(text)) {
+        return {
+          tone: 'amber',
+          title: 'External Compiler Timed Out (Wandbox)',
+          explanation: 'The proxy sent the request, but Wandbox did not finish within the time limit. This is not a C syntax error or rate-limit response.',
+          tip: 'Retry after a short wait. Use Local Fallback for simple offline tests.'
+        };
+      }
       if (timedOut) {
         return {
           tone: 'amber',
@@ -1339,7 +1357,6 @@ int main(void) {
         };
       }
 
-      const code = Number(exitCode);
       if (code === 139 || /SIGSEGV|Segmentation fault/i.test(text)) {
         return {
           tone: 'red',
