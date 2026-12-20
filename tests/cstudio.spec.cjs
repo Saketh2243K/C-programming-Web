@@ -169,6 +169,60 @@ test('runs the selected C file in the local fallback', async ({ page }) => {
   await expect(page.locator('#exit-badge')).toContainText('Exit 0');
 });
 
+test('pauses at sequential scanf calls and resumes without treating zero as end-of-input', async ({ page }) => {
+  await createWorkspaceFile(page, 'interactive.c');
+  await page.locator('#code-input').fill([
+    '#include <stdio.h>',
+    'int main(void) {',
+    '    int first = 0;',
+    '    int second = 0;',
+    '    printf("First value: ");',
+    '    if (scanf("%d", &first) != 1) return 1;',
+    '    printf("Second value: ");',
+    '    if (scanf("%d", &second) != 1) return 1;',
+    '    printf("Total: %d\\n", first + second);',
+    '    return 0;',
+    '}',
+  ].join('\n'));
+  await page.locator('#compiler-select').selectOption('local');
+  await page.locator('#interactive-toggle').check();
+  await page.locator('#run-btn').click();
+
+  await expect(page.locator('#interactive-prompt')).toBeVisible();
+  await expect(page.locator('#panel-output')).toContainText('First value: ');
+  await page.locator('#interactive-input').fill('0');
+  await page.locator('#interactive-input').press('Enter');
+  await expect(page.locator('#interactive-prompt')).toBeVisible();
+  await expect(page.locator('#panel-output')).toContainText('Second value: ');
+  await expect(page.locator('#panel-output')).toContainText('First value: 0');
+
+  await page.locator('#interactive-input').fill('5');
+  await page.locator('#interactive-input').press('Enter');
+  await expect(page.locator('#interactive-prompt')).toBeHidden();
+  await expect(page.locator('#panel-output')).toContainText('Total: 5');
+  await expect(page.locator('#exit-badge')).toContainText('Exit 0');
+});
+
+test('explains that remote scanf input must be supplied as batch stdin', async ({ page }) => {
+  let requestCount = 0;
+  await page.route('https://szxkhjnlqzselpzxtgff.supabase.co/functions/v1/compile', async route => {
+    requestCount += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ program_output: '', program_error: '', compiler_error: '', status: 0 }),
+    });
+  });
+  await createWorkspaceFile(page, 'remote-input.c');
+  await page.locator('#code-input').fill('#include <stdio.h>\nint main(void) { int value; scanf("%d", &value); printf("%d\\n", value); }\n');
+  await page.locator('#run-btn').click();
+  await page.locator('#remote-consent-continue').click();
+
+  await expect(page.locator('#panel-output')).toContainText('Remote GCC/Clang cannot pause for terminal input');
+  await expect(page.locator('#interactive-prompt')).toBeHidden();
+  expect(requestCount).toBe(1);
+});
+
 test('identifies Wandbox container startup failures as infrastructure errors', async ({ page }) => {
   await page.route('https://szxkhjnlqzselpzxtgff.supabase.co/functions/v1/compile', async route => {
     await route.fulfill({

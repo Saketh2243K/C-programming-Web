@@ -325,7 +325,7 @@
       </label>
 
       <!-- Interactive Terminal Mode toggle -->
-      <label class="flex items-center gap-1.5 text-[11px] font-medium text-emerald-300 bg-emerald-950/50 border border-emerald-500/40 px-2 py-1 rounded-md cursor-pointer" title="Run scanf/getchar/fgets/gets interactively line-by-line">
+      <label class="flex items-center gap-1.5 text-[11px] font-medium text-emerald-300 bg-emerald-950/50 border border-emerald-500/40 px-2 py-1 rounded-md cursor-pointer" title="Local Fallback pauses at supported scanf calls; remote GCC/Clang need batch stdin">
         <input type="checkbox" id="interactive-toggle" class="accent-emerald-500" checked>
         <span>Interactive</span>
       </label>
@@ -467,7 +467,7 @@
 
           <!-- Stdin View -->
           <div id="panel-stdin" class="hidden h-full flex flex-col gap-2">
-            <p class="text-[11px] font-sans text-vscode-muted"><strong>Batch Stdin:</strong> Paste multi-line input here to run all at once. If this box is empty and <strong>Interactive</strong> is checked, KRYTH CStudio runs in Interactive Terminal Mode for <code class="text-amber-300">scanf()</code> / <code class="text-amber-300">fgets()</code> / <code class="text-amber-300">getchar()</code>.</p>
+            <p class="text-[11px] font-sans text-vscode-muted"><strong>Batch stdin:</strong> Paste input here to run all at once. With an empty box and <strong>Interactive</strong> checked, Local Fallback pauses between supported <code class="text-amber-300">scanf()</code> calls. Remote GCC/Clang run once, so enter their input here.</p>
             <textarea id="stdin-input" placeholder="e.g.&#10;12 30&#10;Hello" aria-label="Batch standard input" class="flex-1 w-full bg-[#1e1e1e] border border-vscode-border focus:border-vscode-accent rounded-md p-2.5 text-xs font-mono text-white outline-none resize-none"></textarea>
           </div>
 
@@ -655,10 +655,14 @@ int main(void) {
       pendingSharedWorkspace: null,
       interactive: {
         active: false,
-        buffer: '',
-        stepCount: 0,
+        local: false,
         lastOutput: '',
         lastStderr: '',
+        transcript: '',
+        transcriptStderr: '',
+        iterator: null,
+        streams: null,
+        startedAt: 0,
       },
     };
 
@@ -1204,16 +1208,26 @@ int main(void) {
       }`;
     }
 
-    function usesInteractiveInput(code) {
+    function stripInputCode(code) {
       const stripped = code
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/\/\/[^\n]*/g, '')
         .replace(/"(?:\\.|[^"\\])*"/g, '""');
+      return stripped;
+    }
+
+    function usesInteractiveInput(code) {
+      const stripped = stripInputCode(code);
       return /\b(?:scanf|getchar|gets)\s*\(/.test(stripped) || /\bfgets\s*\([^,]+,\s*[^,]+,\s*stdin\s*\)/.test(stripped);
+    }
+
+    function usesLocalInteractiveInput(code) {
+      return /\bscanf\s*\(/.test(stripInputCode(code));
     }
 
     function stopInteractiveSession(msg = '') {
       state.interactive.active = false;
+      state.interactive.iterator = null;
       interactivePrompt.classList.add('hidden');
       if (msg) {
         const note = document.createElement('div');
@@ -1457,12 +1471,12 @@ int main(void) {
         || '';
     }
 
-    async function executeCompilerOnce(stdinData) {
+    async function executeCompilerOnce(stdinData, interactive = false) {
       const compiler = compilerSelect.value;
       const t0 = performance.now();
 
       if (compiler === 'local') {
-        return runLocalOnce(stdinData, t0);
+        return runLocalOnce(stdinData, t0, interactive);
       }
 
       if (state.abortController) state.abortController.abort();
@@ -1558,7 +1572,12 @@ int main(void) {
       }
     }
 
-    function runLocalOnce(stdinData, t0) {
+    function parseFallbackInputToken(token) {
+      const number = Number(token);
+      return Number.isNaN(number) ? token : number;
+    }
+
+    function runLocalOnce(stdinData, t0, interactive = false) {
       const rawCode = state.files[getEntrySourceFile()] || codeInput.value;
       const stdinTokens = (stdinData || '').trim() ? (stdinData || '').trim().split(/\s+/) : [];
       let stdinIdx = 0;
@@ -1599,10 +1618,16 @@ int main(void) {
           });
           return `let ${parts.join(', ')};`;
         })
-        .replace(/\bfor\s*\(\s*(?:int|float|double|long|short|char)\s+/g, 'for (let ')
-        .replace(/\bscanf\s*\(\s*"[^"]*"\s*,\s*([^)]+)\)\s*;/g, (_, args) =>
-          args.split(',').map(a => `${a.trim().replace(/^&/, '')} = __scanf();`).join(' ')
-        )
+        .replace(/\bfor\s*\(\s*(?:int|float|double|long|short|char)\s+/g, 'for (let ');
+
+      body = body.replace(/\bscanf\s*\(\s*"[^"]*"\s*,\s*([^)]+)\)/g, (_, args) => {
+        const assigners = args.split(',').map(arg => `value => ${arg.trim().replace(/^&/, '')} = value`);
+        return interactive
+          ? `(yield* __scanf([${assigners.join(', ')}]))`
+          : `__scanf([${assigners.join(', ')}])`;
+      });
+
+      body = body
         .replace(/\bprintf\s*\(/g, '__printf(')
         .replace(/\bfprintf\s*\(\s*stderr\s*,/g, '__fprintf(')
         .replace(/\bfflush\s*\([^)]*\)\s*;/g, '');
@@ -1613,6 +1638,7 @@ int main(void) {
 
       let stdout = '';
       let stderr = '';
+      let interactiveStreams = null;
       const fmtOut = (fmt, args) => {
         let idx = 0;
         return String(fmt)
@@ -1628,15 +1654,51 @@ int main(void) {
       };
 
       try {
+        if (interactive) {
+          const streams = { stdout: '', stderr: '' };
+          interactiveStreams = streams;
+          const createRunner = new Function('__printf', '__fprintf', '__scanf', `return (function*() {\n${body}\n})();`);
+          const iterator = createRunner(
+            (f, ...a) => { streams.stdout += fmtOut(f, a); },
+            (f, ...a) => { streams.stderr += fmtOut(f, a); },
+            function* (assigners) {
+              let count = 0;
+              for (const assign of assigners) {
+                assign(yield);
+                count += 1;
+              }
+              return count;
+            }
+          );
+          state.interactive.iterator = iterator;
+          state.interactive.streams = streams;
+          state.interactive.startedAt = t0;
+          const step = iterator.next();
+          if (step.done) state.interactive.iterator = null;
+          return {
+            ok: true,
+            stdout: streams.stdout,
+            stderr: streams.stderr,
+            exitCode: step.done ? (step.value ?? 0) : null,
+            needsInput: !step.done,
+            ms: (performance.now() - t0).toFixed(1),
+            engineLabel: 'Fallback (JS)',
+            compileError: false,
+          };
+        }
         const fn = new Function('__printf', '__fprintf', '__scanf', body);
         const exitCode = fn(
           (f, ...a) => { stdout += fmtOut(f, a); },
           (f, ...a) => { stderr += fmtOut(f, a); },
-          () => {
-            const tok = stdinTokens[stdinIdx++];
-            if (tok === undefined) return 0;
-            const n = Number(tok);
-            return Number.isNaN(n) ? tok : n;
+          (assigners) => {
+            let count = 0;
+            for (const assign of assigners) {
+              const tok = stdinTokens[stdinIdx++];
+              if (tok === undefined) break;
+              assign(parseFallbackInputToken(tok));
+              count += 1;
+            }
+            return count;
           }
         ) ?? 0;
         return {
@@ -1649,10 +1711,13 @@ int main(void) {
           compileError: false,
         };
       } catch (err) {
+        if (interactive) state.interactive.iterator = null;
+        const capturedStdout = interactiveStreams ? interactiveStreams.stdout : stdout;
+        const capturedStderr = interactiveStreams ? interactiveStreams.stderr : stderr;
         if (err && err.message === '__LOOP_CAP__') {
           return {
             ok: true,
-            stdout,
+            stdout: capturedStdout,
             stderr: 'Fallback JS runner halted after 100,000 loop steps to prevent browser freeze.',
             exitCode: 124,
             ms: (performance.now() - t0).toFixed(1),
@@ -1663,8 +1728,8 @@ int main(void) {
         }
         return {
           ok: true,
-          stdout,
-          stderr: `Local fallback cannot run this C construct (pointers/malloc/structs require GCC/Clang).\n${err.message}`,
+          stdout: capturedStdout,
+          stderr: `${capturedStderr}Local fallback cannot run this C construct (pointers/malloc/structs require GCC/Clang).\n${err.message}`,
           exitCode: 1,
           ms: (performance.now() - t0).toFixed(1),
           engineLabel: 'Fallback (JS)',
@@ -1673,16 +1738,50 @@ int main(void) {
       }
     }
 
+    function resumeLocalInteractive(tokens) {
+      const session = state.interactive;
+      let step = { done: false };
+      try {
+        while (tokens.length && session.iterator && !step.done) {
+          step = session.iterator.next(parseFallbackInputToken(tokens.shift()));
+        }
+      } catch (error) {
+        session.iterator = null;
+        const timedOut = error && error.message === '__LOOP_CAP__';
+        return {
+          ok: true,
+          stdout: session.streams.stdout,
+          stderr: timedOut
+            ? 'Fallback JS runner halted after 100,000 loop steps to prevent browser freeze.'
+            : `${session.streams.stderr}Local fallback cannot continue this C program.\n${error.message}`,
+          exitCode: timedOut ? 124 : 1,
+          ms: (performance.now() - session.startedAt).toFixed(1),
+          engineLabel: 'Fallback (JS)',
+          compileError: !timedOut,
+          timedOut,
+          needsInput: false,
+        };
+      }
+
+      if (step.done) session.iterator = null;
+      return {
+        ok: true,
+        stdout: session.streams.stdout,
+        stderr: session.streams.stderr,
+        exitCode: step.done ? (step.value ?? 0) : null,
+        needsInput: !step.done,
+        ms: (performance.now() - session.startedAt).toFixed(1),
+        engineLabel: 'Fallback (JS)',
+        compileError: false,
+      };
+    }
+
     function renderInteractiveTranscript(res, showPrompt) {
       const blocks = [];
-      blocks.push(`<div class="text-[10px] uppercase tracking-wider text-emerald-400">Interactive Terminal Mode • Step ${state.interactive.stepCount}</div>`);
       const decoder = decodeExitAndSignals(res.exitCode, res.stderr, Boolean(res.timedOut));
       if (decoder) blocks.push(renderDecoderBanner(decoder));
       if (res.banner) {
         blocks.push(`<div class="px-3 py-1.5 rounded bg-amber-950/70 border border-amber-500/50 text-amber-200 text-xs font-sans">${res.banner}</div>`);
-      }
-      if (state.interactive.buffer) {
-        blocks.push(`<div class="text-[11px] text-vscode-muted">Inputs sent: <span class="text-amber-300">${escapeHtml(state.interactive.buffer.trim().replace(/\n/g, ' ↵ '))}</span></div>`);
       }
       if (res.stdout) {
         blocks.push(`<pre class="whitespace-pre-wrap text-vscode-text">${escapeHtml(res.stdout)}</pre>`);
@@ -1700,30 +1799,55 @@ int main(void) {
     }
 
     async function sendInteractiveLine() {
-      if (!state.interactive.active) return;
+      if (!state.interactive.active || !state.interactive.local) return;
       const line = interactiveInput.value;
       interactiveInput.value = '';
-      state.interactive.buffer += line + '\n';
-      state.interactive.stepCount += 1;
 
       runMetaEl.textContent = 'Running next step...';
-      const res = await executeCompilerOnce(state.interactive.buffer);
-      if (!res || res.aborted) {
-        stopInteractiveSession('Execution stopped by user.');
-        return;
-      }
+      state.interactive.transcript += `${line}\n`;
+      const tokens = line.trim() ? line.trim().split(/\s+/) : [];
+      const res = tokens.length
+        ? resumeLocalInteractive(tokens)
+        : {
+            needsInput: true,
+            stdout: state.interactive.streams.stdout,
+            stderr: state.interactive.streams.stderr,
+            exitCode: null,
+            ms: (performance.now() - state.interactive.startedAt).toFixed(1),
+            engineLabel: 'Fallback (JS)',
+            compileError: false,
+          };
+      const currentOutput = res.stdout || '';
+      const currentStderr = res.stderr || '';
+      const outputDelta = currentOutput.startsWith(state.interactive.lastOutput)
+        ? currentOutput.slice(state.interactive.lastOutput.length)
+        : currentOutput;
+      const stderrDelta = currentStderr.startsWith(state.interactive.lastStderr)
+        ? currentStderr.slice(state.interactive.lastStderr.length)
+        : currentStderr;
+      state.interactive.transcript += outputDelta;
+      state.interactive.transcriptStderr += stderrDelta;
+      state.interactive.lastOutput = currentOutput;
+      state.interactive.lastStderr = currentStderr;
 
       setEngineBadge(res.engineLabel);
-      setExitBadge(res.exitCode);
       renderProblems(parseCompilerDiagnostics(res.stderr));
-
-      const stillWaiting = !res.compileError && res.exitCode === 0 && line.trim() !== '0' && state.interactive.stepCount < 25;
-      if (stillWaiting && usesInteractiveInput(state.files[getEntrySourceFile()] || '')) {
-        renderInteractiveTranscript(res, true);
-        runMetaEl.textContent = `Waiting for input • ${res.engineLabel}`;
+      if (res.needsInput) {
+        setExitBadge(null);
+        renderInteractiveTranscript({
+          ...res,
+          stdout: state.interactive.transcript,
+          stderr: state.interactive.transcriptStderr,
+        }, true);
+        runMetaEl.textContent = 'Waiting for input • Local Fallback (JS)';
       } else {
         state.interactive.active = false;
-        renderInteractiveTranscript(res, false);
+        setExitBadge(res.exitCode);
+        renderInteractiveTranscript({
+          ...res,
+          stdout: state.interactive.transcript,
+          stderr: state.interactive.transcriptStderr,
+        }, false);
         runMetaEl.textContent = `Done • ${res.ms} ms`;
       }
     }
@@ -1757,7 +1881,15 @@ int main(void) {
       showPanel('output');
 
       const hasBatchStdin = stdinEl.value.trim().length > 0;
-      const wantsInteractive = compilerSelect.value !== 'local' && interactiveToggle.checked && !hasBatchStdin && usesInteractiveInput(state.files[entryFile] || '');
+      const source = state.files[entryFile] || '';
+      const localInteractive = compilerSelect.value === 'local'
+        && interactiveToggle.checked
+        && !hasBatchStdin
+        && usesLocalInteractiveInput(source);
+      const wantsInteractive = localInteractive;
+      const remoteInputNeeded = compilerSelect.value !== 'local'
+        && !hasBatchStdin
+        && usesInteractiveInput(source);
 
       runBtn.disabled = true;
       runBtnLabel.textContent = 'Running...';
@@ -1767,21 +1899,55 @@ int main(void) {
 
       try {
         if (wantsInteractive) {
-          state.interactive = { active: true, buffer: '', stepCount: 0, lastOutput: '', lastStderr: '' };
-          const res = await executeCompilerOnce('');
+          state.interactive = {
+            active: true,
+            local: localInteractive,
+            lastOutput: '',
+            lastStderr: '',
+            transcript: '',
+            transcriptStderr: '',
+            iterator: null,
+            streams: null,
+            startedAt: performance.now(),
+          };
+          const res = await executeCompilerOnce('', localInteractive);
           if (!res || res.aborted) {
             stopInteractiveSession('Execution cancelled by user.');
             return;
           }
           setEngineBadge(res.engineLabel);
-          setExitBadge(res.exitCode);
           renderProblems(parseCompilerDiagnostics(res.stderr));
 
-          if (res.compileError || res.exitCode !== 0) {
+          if (localInteractive) {
+            state.interactive.transcript = res.stdout || '';
+            state.interactive.transcriptStderr = res.stderr || '';
+            state.interactive.lastOutput = res.stdout || '';
+            state.interactive.lastStderr = res.stderr || '';
+            if (res.needsInput) {
+              setExitBadge(null);
+              renderInteractiveTranscript({
+                ...res,
+                stdout: state.interactive.transcript,
+                stderr: state.interactive.transcriptStderr,
+              }, true);
+              runMetaEl.textContent = 'Waiting for input • Local Fallback (JS)';
+            } else {
+              state.interactive.active = false;
+              setExitBadge(res.exitCode);
+              renderInteractiveTranscript({
+                ...res,
+                stdout: state.interactive.transcript,
+                stderr: state.interactive.transcriptStderr,
+              }, false);
+              runMetaEl.textContent = `Done • ${res.ms} ms`;
+            }
+          } else if (res.compileError || res.exitCode !== 0) {
             state.interactive.active = false;
+            setExitBadge(res.exitCode);
             renderInteractiveTranscript(res, false);
             runMetaEl.textContent = `Exited (${res.exitCode})`;
           } else {
+            setExitBadge(res.exitCode);
             renderInteractiveTranscript(res, true);
             runMetaEl.textContent = `Interactive • Waiting for input`;
           }
@@ -1799,7 +1965,8 @@ int main(void) {
           const combinedBanner = [
             renderDecoderBanner(decoder),
             res.banner ? `<div class="px-3 py-1.5 rounded bg-amber-950/70 border border-amber-500/50 text-amber-200 text-xs font-sans">${res.banner}</div>` : '',
-            hasBatchStdin ? `<div class="px-3 py-1.5 rounded bg-sky-950/60 border border-sky-500/40 text-sky-200 text-xs font-sans">Batch stdin detected — ran in <strong>Batch Mode</strong>.</div>` : ''
+            hasBatchStdin ? `<div class="px-3 py-1.5 rounded bg-sky-950/60 border border-sky-500/40 text-sky-200 text-xs font-sans">Batch stdin detected — ran in <strong>Batch Mode</strong>.</div>` : '',
+            remoteInputNeeded ? `<div class="px-3 py-1.5 rounded bg-amber-950/70 border border-amber-500/50 text-amber-200 text-xs font-sans">Remote GCC/Clang cannot pause for terminal input. Enter values in <strong>Input (stdin)</strong> and run again, or select Local Fallback for supported live <code>scanf()</code> prompts.</div>` : ''
           ].filter(Boolean).join('');
 
           renderOutput({

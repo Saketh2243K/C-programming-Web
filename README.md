@@ -27,6 +27,7 @@ The test command rebuilds and serves `dist/` automatically.
 - New workspaces start empty. Use **+** in Explorer to create a `.c`, `.h`, `.txt`, or `.csv` file. No sample-program panel or default `main.c` is included; guided lessons are available separately.
 - **C Assist** provides local inline completions for common C keywords, library functions, and identifiers found in the workspace. Type a prefix, press `Ctrl+Space` to request a suggestion, `Tab` to accept, or `Esc` to dismiss. It is heuristic completion, not an AI model or a language server.
 - **Run behavior**: Run compiles only the selected `.c` file, so other programs in the workspace cannot introduce extra `main()` functions. Non-C files such as headers and data files remain available as supporting files. Other `.c` files are not linked into that run.
+- **Program input**: With Local Fallback selected, an empty stdin box, and Interactive enabled, supported `scanf()` calls pause the program and accept input inline; execution resumes at the same point, including across multiple calls. Local Fallback supports only a subset of C. Remote GCC/Clang use one-shot compile requests and cannot pause for terminal input—provide all input in the **Input (stdin)** panel before running.
 - **Format** adjusts structural indentation while ignoring braces inside comments and string/character literals. It does not reflow expressions or replace `clang-format`.
 - **Lessons** includes starter programs (loaded into `lesson.c`) and exact stdin/stdout tests. Choose Local Fallback for offline practice; it supports only a subset of C. GCC/Clang lesson checks use the remote compiler and send each test input through the Supabase proxy to Wandbox after consent.
 - **Import / Export** uses a versioned JSON workspace file. Imports are limited to 2 MB, 50 files, and 1 MB of combined source.
@@ -36,7 +37,7 @@ The test command rebuilds and serves `dist/` automatically.
 
 The workspace is saved in the current browser's local storage. When a user chooses GCC or Clang, the selected C source file, supporting workspace files, compiler flags, and stdin are sent to the KRYTH CStudio Supabase Edge Function, which forwards the compile request to Wandbox. KRYTH CStudio asks for confirmation before the first remote run in each page session. Do not enter secrets in the IDE.
 
-The local JavaScript fallback is a limited teaching/demo runner, not a complete C compiler. GCC/Clang compilation requires an internet connection and availability of Wandbox.
+The local JavaScript fallback is a limited teaching/demo runner, not a complete C compiler. Its inline `scanf()` mode preserves execution state for supported programs but does not support all C syntax or `scanf()` formats. GCC/Clang compilation requires an internet connection and availability of Wandbox; remote execution consumes stdin in one batch and cannot provide a pause/resume terminal with the current static-hosting setup.
 
 Share links contain workspace data in the URL fragment. The fragment is not sent to KRYTH CStudio's web host, but anyone with the link can read the encoded source. The Supabase URL and publishable key in `supabase-config.js` are public client configuration; never put a Supabase secret/service-role key in the static site.
 
