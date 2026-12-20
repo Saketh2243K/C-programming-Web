@@ -286,7 +286,7 @@
           <div id="active-line" class="active-line-bar" style="top: 12px;"></div>
           <pre id="highlight-layer" class="editor-layer" aria-hidden="true"></pre>
           <pre id="ghost-layer" class="editor-layer" aria-hidden="true"></pre>
-          <textarea id="code-input" class="editor-layer" aria-label="C source code editor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+          <textarea id="code-input" class="editor-layer" aria-label="C source code editor" placeholder="Create a file with + in Explorer to start coding." spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
         </div>
 
         <!-- Inline completion hint -->
@@ -559,6 +559,9 @@ int main(void) {
 `
     };
 
+    const DEFAULT_NODE_HEADER = `#ifndef NODE_H\n#define NODE_H\n\ntypedef struct {\n    int id;\n    double score;\n    char label[16];\n} Node;\n\n#endif\n`;
+    const DEFAULT_DATA_FILE = `CStudio virtual file\nLine 2: fopen() works on Wandbox!\nLine 3: Edit me in the Explorer.\n`;
+
     const LESSONS = [
       {
         id: 'hello-output',
@@ -614,12 +617,8 @@ int main(void) {
     ];
 
     const state = {
-      files: {
-        'main.c': EXAMPLES.loop,
-        'node.h': `#ifndef NODE_H\n#define NODE_H\n\ntypedef struct {\n    int id;\n    double score;\n    char label[16];\n} Node;\n\n#endif\n`,
-        'data.txt': `CStudio virtual file\nLine 2: fopen() works on Wandbox!\nLine 3: Edit me in the Explorer.\n`
-      },
-      activeFile: 'main.c',
+      files: Object.create(null),
+      activeFile: '',
       ghostEnabled: true,
       ghostSuggestion: '',
       ghostCursorPos: -1,
@@ -738,8 +737,8 @@ int main(void) {
         throw new Error('Workspace must contain a files object.');
       }
       const entries = Object.entries(saved.files);
-      if (!entries.length || entries.length > MAX_WORKSPACE_FILES) {
-        throw new Error(`Workspace must contain between 1 and ${MAX_WORKSPACE_FILES} files.`);
+      if (entries.length > MAX_WORKSPACE_FILES) {
+        throw new Error(`Workspace cannot contain more than ${MAX_WORKSPACE_FILES} files.`);
       }
       const files = Object.create(null);
       let totalChars = 0;
@@ -754,17 +753,18 @@ int main(void) {
         if (totalChars > MAX_WORKSPACE_TEXT) throw new Error('Workspace source exceeds the 1 MB limit.');
         files[name] = content;
       }
-      if (typeof files['main.c'] !== 'string') throw new Error('Workspace must include main.c.');
       if (typeof saved.stdin === 'string' && saved.stdin.length > 100000) throw new Error('Workspace stdin exceeds the 100 KB limit.');
       if (typeof saved.extraFlags === 'string' && saved.extraFlags.length > 1024) throw new Error('Additional compiler flags exceed the 1 KB limit.');
 
       const optionValue = (select, value) =>
         Array.from(select.options).some(option => option.value === value) ? value : select.value;
+      const fileNames = Object.keys(files);
+      const activeFile = typeof saved.activeFile === 'string' && Object.prototype.hasOwnProperty.call(files, saved.activeFile)
+        ? saved.activeFile
+        : fileNames.find(name => name.toLowerCase().endsWith('.c')) || fileNames[0] || '';
       return {
         files,
-        activeFile: typeof saved.activeFile === 'string' && Object.prototype.hasOwnProperty.call(files, saved.activeFile)
-          ? saved.activeFile
-          : 'main.c',
+        activeFile,
         stdin: typeof saved.stdin === 'string' ? saved.stdin : '',
         compiler: optionValue(compilerSelect, saved.compiler),
         standard: optionValue(stdSelect, saved.standard),
@@ -776,6 +776,35 @@ int main(void) {
           ? saved.completedLessons.filter(id => LESSONS.some(lesson => lesson.id === id))
           : [],
       };
+    }
+
+    function removeUnmodifiedStarterFiles(workspace) {
+      let changed = false;
+      if (workspace.files['main.c'] === EXAMPLES.loop) {
+        delete workspace.files['main.c'];
+        changed = true;
+      }
+
+      const cSources = Object.entries(workspace.files)
+        .filter(([name]) => name.toLowerCase().endsWith('.c'))
+        .map(([, code]) => code)
+        .join('\n');
+      if (workspace.files['node.h'] === DEFAULT_NODE_HEADER && !/#include\s*["<]node\.h[">]/i.test(cSources)) {
+        delete workspace.files['node.h'];
+        changed = true;
+      }
+      if (workspace.files['data.txt'] === DEFAULT_DATA_FILE && !/data\.txt/i.test(cSources)) {
+        delete workspace.files['data.txt'];
+        changed = true;
+      }
+
+      const fileNames = Object.keys(workspace.files);
+      const fallbackActiveFile = fileNames.find(name => name.toLowerCase().endsWith('.c')) || fileNames[0] || '';
+      if (workspace.activeFile !== fallbackActiveFile && !Object.prototype.hasOwnProperty.call(workspace.files, workspace.activeFile)) {
+        workspace.activeFile = fallbackActiveFile;
+        changed = true;
+      }
+      return changed;
     }
 
     function applyWorkspace(workspace, persist = true) {
@@ -790,7 +819,7 @@ int main(void) {
       interactiveToggle.checked = workspace.interactive;
       state.ghostEnabled = workspace.ghostEnabled;
       document.getElementById('ai-toggle').checked = state.ghostEnabled;
-      codeInput.value = state.files[state.activeFile];
+      codeInput.value = state.activeFile ? state.files[state.activeFile] : '';
       codeInput.setSelectionRange(0, 0);
       dismissGhost();
       renderFilesAndTabs();
@@ -814,10 +843,11 @@ int main(void) {
       if (!serialized) return;
 
       try {
-        applyWorkspace(normalizeWorkspace(JSON.parse(serialized)), false);
+        const workspace = normalizeWorkspace(JSON.parse(serialized));
+        applyWorkspace(workspace, removeUnmodifiedStarterFiles(workspace));
       } catch (error) {
         console.error('Could not restore the saved CStudio workspace.', error);
-        showToast('Saved workspace could not be restored; starting with examples.', true);
+        showToast('Saved workspace could not be restored; starting with a blank workspace.', true);
       }
     }
 
@@ -885,18 +915,21 @@ int main(void) {
 
     function renderFilesAndTabs() {
       const names = Object.keys(state.files);
-      fileListEl.innerHTML = names.map(name => `
+      const hasActiveFile = Boolean(state.activeFile && Object.prototype.hasOwnProperty.call(state.files, state.activeFile));
+      codeInput.disabled = !hasActiveFile;
+      if (!hasActiveFile) codeInput.value = '';
+      fileListEl.innerHTML = names.length ? names.map(name => `
         <div class="group flex items-center px-2">
           <button type="button" data-file="${escapeHtml(name)}" class="min-w-0 flex-1 truncate rounded px-2 py-1 text-left text-xs font-mono ${name === state.activeFile ? 'bg-vscode-active text-white' : 'text-vscode-text hover:bg-vscode-hover'}">${escapeHtml(name)}</button>
-          ${name !== 'main.c' ? `<button type="button" data-remove-file="${escapeHtml(name)}" title="Close ${escapeHtml(name)}" class="hidden rounded px-1 text-vscode-muted hover:bg-vscode-hover hover:text-white group-hover:inline">×</button>` : ''}
+          <button type="button" data-remove-file="${escapeHtml(name)}" title="Close ${escapeHtml(name)}" class="hidden rounded px-1 text-vscode-muted hover:bg-vscode-hover hover:text-white group-hover:inline">×</button>
         </div>
-      `).join('');
-      tabBarEl.innerHTML = names.map(name => `
+      `).join('') : '<p class="px-3 py-2 text-xs text-vscode-muted">No files yet. Click + to create one.</p>';
+      tabBarEl.innerHTML = names.length ? names.map(name => `
         <button type="button" data-file="${escapeHtml(name)}" class="flex h-full shrink-0 items-center gap-2 border-r border-vscode-border px-3 text-xs ${name === state.activeFile ? 'bg-vscode-bg text-white' : 'bg-[#252526] text-vscode-muted hover:text-white'}">
           <span>${escapeHtml(name)}</span>
-          ${name !== 'main.c' ? `<span data-remove-file="${escapeHtml(name)}" title="Close ${escapeHtml(name)}" class="text-vscode-muted hover:text-white">×</span>` : ''}
+          <span data-remove-file="${escapeHtml(name)}" title="Close ${escapeHtml(name)}" class="text-vscode-muted hover:text-white">×</span>
         </button>
-      `).join('');
+      `).join('') : '<span class="px-3 py-2 text-xs text-vscode-muted">No file open</span>';
 
       [fileListEl, tabBarEl].forEach(container => {
         container.querySelectorAll('[data-file]').forEach(button => {
@@ -921,7 +954,9 @@ int main(void) {
 
     function switchFile(name) {
       if (!Object.prototype.hasOwnProperty.call(state.files, name)) return;
-      state.files[state.activeFile] = codeInput.value;
+      if (state.activeFile && Object.prototype.hasOwnProperty.call(state.files, state.activeFile)) {
+        state.files[state.activeFile] = codeInput.value;
+      }
       state.activeFile = name;
       codeInput.value = state.files[name];
       codeInput.setSelectionRange(0, 0);
@@ -933,10 +968,13 @@ int main(void) {
     }
 
     function removeFile(name) {
-      if (name === 'main.c' || !Object.prototype.hasOwnProperty.call(state.files, name)) return;
+      if (!Object.prototype.hasOwnProperty.call(state.files, name)) return;
       delete state.files[name];
-      if (state.activeFile === name) state.activeFile = 'main.c';
-      codeInput.value = state.files[state.activeFile];
+      if (state.activeFile === name) {
+        const remainingFiles = Object.keys(state.files);
+        state.activeFile = remainingFiles.find(file => file.toLowerCase().endsWith('.c')) || remainingFiles[0] || '';
+      }
+      codeInput.value = state.activeFile ? state.files[state.activeFile] : '';
       renderFilesAndTabs();
       updateEditorLayers();
       scheduleWorkspaceSave();
@@ -1360,9 +1398,11 @@ int main(void) {
     }
 
     function getEntrySourceFile() {
-      return state.activeFile.toLowerCase().endsWith('.c')
-        ? state.activeFile
-        : 'main.c';
+      if (state.activeFile && state.activeFile.toLowerCase().endsWith('.c')) return state.activeFile;
+      const fileNames = Object.keys(state.files);
+      return fileNames.find(name => name.toLowerCase() === 'main.c')
+        || fileNames.find(name => name.toLowerCase().endsWith('.c'))
+        || '';
     }
 
     async function executeCompilerOnce(stdinData) {
@@ -1626,7 +1666,7 @@ int main(void) {
       renderProblems(parseCompilerDiagnostics(res.stderr));
 
       const stillWaiting = !res.compileError && res.exitCode === 0 && line.trim() !== '0' && state.interactive.stepCount < 25;
-      if (stillWaiting && usesInteractiveInput(state.files['main.c'] || '')) {
+      if (stillWaiting && usesInteractiveInput(state.files[getEntrySourceFile()] || '')) {
         renderInteractiveTranscript(res, true);
         runMetaEl.textContent = `Waiting for input • ${res.engineLabel}`;
       } else {
@@ -1637,7 +1677,12 @@ int main(void) {
     }
 
     async function runCode() {
-      state.files[state.activeFile] = codeInput.value;
+      const entryFile = getEntrySourceFile();
+      if (!entryFile) {
+        showToast('Create a .c file before running a program.', true);
+        return;
+      }
+      if (state.activeFile) state.files[state.activeFile] = codeInput.value;
       saveWorkspace();
       stopInteractiveSession();
 
@@ -1647,7 +1692,7 @@ int main(void) {
       }
 
       // Pre-Run Guardrail Scanner
-      const findings = runGuardrailScanner(state.files[state.activeFile] || '');
+      const findings = runGuardrailScanner(state.files[entryFile] || '');
       if (findings.length > 0 && !state.guardrailBypassOnce) {
         renderProblems(findings);
         guardrailSummary.textContent = `Guardrail Scanner found ${findings.length} potential issue(s) before compiling.`;
@@ -1660,7 +1705,7 @@ int main(void) {
       showPanel('output');
 
       const hasBatchStdin = stdinEl.value.trim().length > 0;
-      const wantsInteractive = compilerSelect.value !== 'local' && interactiveToggle.checked && !hasBatchStdin && usesInteractiveInput(state.files['main.c'] || '');
+      const wantsInteractive = compilerSelect.value !== 'local' && interactiveToggle.checked && !hasBatchStdin && usesInteractiveInput(state.files[entryFile] || '');
 
       runBtn.disabled = true;
       runBtnLabel.textContent = 'Running...';
@@ -1765,6 +1810,10 @@ int main(void) {
     }
 
     async function runLessonTests() {
+      if (!getEntrySourceFile()) {
+        document.getElementById('lesson-test-results').textContent = 'Create a .c file or load the lesson starter first.';
+        return;
+      }
       if (compilerSelect.value !== 'local' && !state.remoteCompileConsent) {
         state.pendingRemoteAction = runLessonTests;
         remoteConsentDialog.showModal();
@@ -1777,7 +1826,7 @@ int main(void) {
       const progress = document.getElementById('lesson-progress');
       button.disabled = true;
       results.replaceChildren();
-      state.files[state.activeFile] = codeInput.value;
+      if (state.activeFile) state.files[state.activeFile] = codeInput.value;
       saveWorkspace();
 
       let allPassed = true;
@@ -1818,7 +1867,9 @@ int main(void) {
     }
 
     function currentWorkspaceSnapshot() {
-      state.files[state.activeFile] = codeInput.value;
+      if (state.activeFile && Object.prototype.hasOwnProperty.call(state.files, state.activeFile)) {
+        state.files[state.activeFile] = codeInput.value;
+      }
       return {
         files: Object.fromEntries(Object.entries(state.files)),
         activeFile: state.activeFile,
@@ -1921,6 +1972,10 @@ int main(void) {
     // 7. FORMAT, PANELS & RESIZER
     // =========================================================
     function formatCCode() {
+      if (!state.activeFile) {
+        showToast('Create a file before formatting code.', true);
+        return;
+      }
       const lines = codeInput.value.split('\n');
       let indent = 0;
       let inBlockComment = false;
@@ -1976,7 +2031,7 @@ int main(void) {
         return formatted;
       });
       codeInput.value = out.join('\n');
-      state.files[state.activeFile] = codeInput.value;
+      if (state.activeFile) state.files[state.activeFile] = codeInput.value;
       updateEditorLayers();
       scheduleWorkspaceSave();
       showToast('Formatted structural indentation; expressions were not reflowed.');
@@ -2044,7 +2099,7 @@ int main(void) {
           codeInput.value = codeInput.value.slice(0, pos) + '    ' + codeInput.value.slice(codeInput.selectionEnd);
           codeInput.selectionStart = codeInput.selectionEnd = pos + 4;
         }
-        state.files[state.activeFile] = codeInput.value;
+        if (state.activeFile) state.files[state.activeFile] = codeInput.value;
         updateEditorLayers();
         scheduleWorkspaceSave();
         return;
@@ -2054,13 +2109,14 @@ int main(void) {
         e.preventDefault();
         codeInput.value = codeInput.value.slice(0, pos) + e.key + PAIRS[e.key] + codeInput.value.slice(pos);
         codeInput.selectionStart = codeInput.selectionEnd = pos + 1;
-        state.files[state.activeFile] = codeInput.value;
+        if (state.activeFile) state.files[state.activeFile] = codeInput.value;
         updateEditorLayers();
         scheduleWorkspaceSave();
       }
     });
 
     codeInput.addEventListener('input', () => {
+      if (!state.activeFile) return;
       state.files[state.activeFile] = codeInput.value;
       updateEditorLayers();
       triggerGhostAI();
@@ -2149,6 +2205,10 @@ int main(void) {
     [stdinEl, extraFlagsInput].forEach(input => input.addEventListener('input', scheduleWorkspaceSave));
     [flagLmCheckbox, interactiveToggle].forEach(input => input.addEventListener('change', scheduleWorkspaceSave));
     document.getElementById('download-btn').addEventListener('click', () => {
+      if (!state.activeFile) {
+        showToast('Create a file before downloading code.', true);
+        return;
+      }
       const blob = new Blob([codeInput.value], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -2252,6 +2312,12 @@ int main(void) {
       btn.addEventListener('click', () => {
         const key = btn.dataset.example;
         state.files['main.c'] = EXAMPLES[key];
+        if (key === 'pointers' && !Object.prototype.hasOwnProperty.call(state.files, 'node.h')) {
+          state.files['node.h'] = DEFAULT_NODE_HEADER;
+        }
+        if (key === 'fileio' && !Object.prototype.hasOwnProperty.call(state.files, 'data.txt')) {
+          state.files['data.txt'] = DEFAULT_DATA_FILE;
+        }
         if (key === 'math') stdinEl.value = '5 12';
         if (state.activeFile === 'main.c') {
           codeInput.value = state.files['main.c'];
@@ -2274,7 +2340,7 @@ int main(void) {
       if (window.matchMedia('(max-width: 640px)').matches) {
         document.getElementById('sidebar').classList.add('hidden');
       }
-      codeInput.value = state.files[state.activeFile];
+      codeInput.value = state.activeFile ? state.files[state.activeFile] : '';
       renderFilesAndTabs();
       updateEditorLayers();
       renderProblems([]);

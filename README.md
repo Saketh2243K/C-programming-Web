@@ -24,6 +24,7 @@ The test command rebuilds and serves `dist/` automatically.
 
 ## Editor and learning features
 
+- New workspaces start empty. Use **+** in Explorer to create a `.c`, `.h`, `.txt`, or `.csv` file; sample programs remain available and add any required example support files when selected.
 - **C Assist** provides local inline completions for common C keywords, library functions, and identifiers found in the workspace. Type a prefix, press `Ctrl+Space` to request a suggestion, `Tab` to accept, or `Esc` to dismiss. It is heuristic completion, not an AI model or a language server.
 - **Multiple C files**: Run uses the selected `.c` file as the entry point. Other workspace files are included as supporting files; when a different `.c` file is selected, `main.c` is omitted to avoid compiling an inactive program. Select `main.c` to run the default project entry point.
 - **Format** adjusts structural indentation while ignoring braces inside comments and string/character literals. It does not reflow expressions or replace `clang-format`.
