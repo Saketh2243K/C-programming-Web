@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>CStudio — Online C IDE & Real GCC/Clang Compiler</title>
   <link rel="stylesheet" href="./styles.css" />
   <style>
@@ -130,24 +130,142 @@
     }
 
     @media (max-width: 640px) {
-      #sidebar { width: 12rem; }
       #status-ai { display: none; }
+      html, body { height: 100%; }
+      body { height: 100dvh !important; }
+      #app-toolbar {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
+        gap: 0.25rem;
+        padding: max(0.35rem, env(safe-area-inset-top)) 0.5rem 0.35rem;
+      }
+      #primary-toolbar {
+        width: 100%;
+        flex-wrap: nowrap;
+        gap: 0.25rem;
+      }
+      #app-brand {
+        gap: 0.3rem;
+        padding-right: 0.35rem;
+        flex-shrink: 0;
+      }
+      #toggle-sidebar-btn, #run-btn, #stop-clear-btn {
+        min-height: 40px;
+        flex-shrink: 0;
+      }
+      #run-controls { flex-shrink: 0; gap: 0.25rem; }
+      #toggle-sidebar-btn { width: 40px; justify-content: center; }
+      #compiler-select {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 40px;
+        font-size: 16px;
+      }
+      #run-btn { min-width: 54px; justify-content: center; }
+      #stop-clear-btn {
+        width: 40px;
+        justify-content: center;
+        padding-left: 0;
+        padding-right: 0;
+      }
+      #stop-clear-btn span { display: none; }
+      #options-toolbar, #actions-toolbar {
+        width: 100%;
+        min-width: 0;
+        flex-wrap: nowrap;
+        justify-content: flex-start;
+        gap: 0.4rem;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scrollbar-width: thin;
+        -webkit-overflow-scrolling: touch;
+      }
+      #options-toolbar { padding-bottom: 0.1rem; }
+      #std-select { flex: 0 0 180px; height: 40px; font-size: 16px; }
+      #extra-flags { flex: 0 0 116px; height: 40px; font-size: 16px; }
+      #new-file-input, #stdin-input, #interactive-input { font-size: 16px; }
+      #flag-lm, #interactive-toggle { width: 18px; height: 18px; }
+      #options-toolbar > label {
+        min-height: 40px;
+        flex: 0 0 auto;
+        padding: 0 0.55rem;
+      }
+      #actions-toolbar { padding-bottom: 0.1rem; }
+      #actions-toolbar > button, #actions-toolbar > label {
+        min-height: 40px;
+        flex: 0 0 auto;
+      }
+      #sidebar-backdrop {
+        position: absolute;
+        inset: 0;
+        z-index: 20;
+        background: rgba(0, 0, 0, 0.55);
+      }
+      #sidebar {
+        position: absolute;
+        inset: 0 auto 0 0;
+        z-index: 30;
+        width: min(18rem, 84vw);
+        height: 100%;
+        box-shadow: 0 0 24px rgba(0, 0, 0, 0.55);
+      }
+      #editor-container { min-height: 100px; }
+      .editor-layer {
+        font-size: 16px;
+        line-height: 24px;
+        padding: 12px 10px;
+      }
+      .active-line-bar { height: 24px; }
+      #gutter {
+        width: 2.5rem;
+        padding-right: 0.5rem;
+        font-size: 13px;
+        line-height: 24px;
+      }
+      #bottom-panel {
+        height: 32dvh;
+        min-height: 150px;
+        max-height: 42dvh;
+      }
+      #panel-resizer {
+        height: 12px;
+        touch-action: none;
+      }
+      #bottom-panel .panel-tab {
+        min-height: 40px;
+        padding-left: 0.65rem;
+        padding-right: 0.65rem;
+      }
+      #status-bar {
+        height: auto;
+        min-height: 24px;
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+      #status-backend { max-width: 48vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    }
+
+    @media (max-width: 360px) {
+      #app-brand-label { display: none; }
+      #app-brand { border-right: 0; padding-right: 0; }
+      #std-select { flex-basis: 160px; }
     }
   </style>
 </head>
 <body class="flex flex-col h-screen w-screen bg-vscode-bg text-vscode-text select-none">
 
   <!-- TOP TOOLBAR -->
-  <header class="h-auto min-h-[44px] bg-vscode-header border-b border-vscode-border flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 shrink-0 z-20">
-    <div class="flex flex-wrap items-center gap-2 min-w-0">
+  <header id="app-toolbar" class="h-auto min-h-[44px] bg-vscode-header border-b border-vscode-border flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 shrink-0 z-20">
+    <div id="primary-toolbar" class="flex flex-wrap items-center gap-2 min-w-0">
       <!-- Brand -->
-      <div class="flex items-center gap-2 pr-2 border-r border-vscode-border">
+      <div id="app-brand" class="flex items-center gap-2 pr-2 border-r border-vscode-border">
         <div class="w-6 h-6 rounded-md bg-vscode-accent flex items-center justify-center font-mono font-bold text-white text-xs shadow">C</div>
-        <span class="font-semibold text-sm tracking-tight text-white">CStudio</span>
+        <span id="app-brand-label" class="font-semibold text-sm tracking-tight text-white">CStudio</span>
       </div>
 
       <!-- Mobile sidebar toggle -->
-      <button id="toggle-sidebar-btn" title="Toggle Explorer" class="p-1.5 rounded hover:bg-vscode-hover text-vscode-muted hover:text-white transition cursor-pointer">
+      <button id="toggle-sidebar-btn" type="button" aria-controls="sidebar" aria-expanded="true" title="Toggle Explorer" class="p-1.5 rounded hover:bg-vscode-hover text-vscode-muted hover:text-white transition cursor-pointer">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>
       </button>
 
@@ -158,6 +276,24 @@
         <option value="local">Local Fallback (JS)</option>
       </select>
 
+      <div id="run-controls" class="flex items-center gap-2">
+        <button id="run-btn" class="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white text-xs font-semibold px-3 py-1.5 rounded-md shadow transition cursor-pointer">
+          <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <span id="run-btn-label">Run</span>
+          <span class="hidden xl:inline text-[10px] font-mono">(Ctrl+Enter)</span>
+        </button>
+        <button id="cancel-run-btn" title="Cancel active run" class="hidden flex items-center gap-1 bg-rose-700 hover:bg-rose-600 text-white text-xs font-semibold px-2.5 py-1.5 rounded-md transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9 9h6v6H9z"/></svg>
+          <span>Cancel</span>
+        </button>
+        <button id="stop-clear-btn" title="Stop running / Clear Output" class="flex items-center gap-1.5 bg-vscode-active hover:bg-[#46464d] text-vscode-text text-xs px-2.5 py-1.5 rounded-md transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+          <span class="hidden sm:inline">Stop / Clear</span>
+        </button>
+      </div>
+    </div>
+
+    <div id="options-toolbar" class="flex items-center gap-2 min-w-0">
       <!-- Standard & Flags Selector -->
       <select id="std-select" title="C Standard & Common Flags" class="bg-vscode-sidebar border border-vscode-border hover:border-vscode-accent text-xs font-mono text-white rounded-md px-2 py-1 outline-none cursor-pointer">
         <option value="-Wall -Wextra -std=c17">-Wall -Wextra -std=c17</option>
@@ -183,25 +319,9 @@
         <span>Interactive</span>
       </label>
 
-      <!-- Run / Clear Buttons -->
-      <button id="run-btn" class="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white text-xs font-semibold px-3 py-1.5 rounded-md shadow transition cursor-pointer">
-        <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-        <span id="run-btn-label">Run</span>
-        <span class="hidden xl:inline text-[10px] font-mono">(Ctrl+Enter)</span>
-      </button>
-
-      <button id="cancel-run-btn" title="Cancel active run" class="hidden flex items-center gap-1 bg-rose-700 hover:bg-rose-600 text-white text-xs font-semibold px-2.5 py-1.5 rounded-md transition cursor-pointer">
-        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9 9h6v6H9z"/></svg>
-        <span>Cancel</span>
-      </button>
-
-      <button id="stop-clear-btn" title="Stop running / Clear Output" class="flex items-center gap-1.5 bg-vscode-active hover:bg-[#46464d] text-vscode-text text-xs px-2.5 py-1.5 rounded-md transition cursor-pointer">
-        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
-        <span class="hidden sm:inline">Stop / Clear</span>
-      </button>
     </div>
 
-    <div class="flex items-center gap-2.5">
+    <div id="actions-toolbar" class="flex items-center gap-2.5 min-w-0">
       <!-- Clear Engine Badge -->
       <span id="engine-badge" class="hidden text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md border bg-sky-950/70 border-sky-500/50 text-sky-300">GCC (Supabase Proxy)</span>
 
@@ -238,6 +358,8 @@
 
   <!-- MAIN WORKSPACE -->
   <div class="flex flex-1 min-h-0 overflow-hidden relative">
+
+    <button id="sidebar-backdrop" type="button" aria-label="Close Explorer" class="hidden"></button>
 
     <!-- EXPLORER SIDEBAR -->
     <aside id="sidebar" class="w-60 bg-vscode-sidebar border-r border-vscode-border flex flex-col shrink-0 z-10">
@@ -346,7 +468,7 @@
   </div>
 
   <!-- BOTTOM STATUS BAR -->
-  <footer class="h-6 bg-vscode-accent text-white text-[11px] flex items-center justify-between px-3 shrink-0 z-20">
+  <footer id="status-bar" class="h-6 bg-vscode-accent text-white text-[11px] flex items-center justify-between px-3 shrink-0 z-20">
     <div class="flex items-center gap-4">
       <span id="status-ai" class="flex items-center gap-1.5">
         <span class="w-1.5 h-1.5 rounded-full bg-emerald-300"></span>
@@ -840,6 +962,20 @@ int main(void) {
       });
     }
 
+    function setExplorerOpen(open) {
+      const sidebar = document.getElementById('sidebar');
+      const backdrop = document.getElementById('sidebar-backdrop');
+      const toggle = document.getElementById('toggle-sidebar-btn');
+      const mobile = window.matchMedia('(max-width: 640px)').matches;
+      sidebar.classList.toggle('hidden', !open);
+      backdrop.classList.toggle('hidden', !(open && mobile));
+      toggle.setAttribute('aria-expanded', String(open));
+    }
+
+    function closeMobileExplorer() {
+      if (window.matchMedia('(max-width: 640px)').matches) setExplorerOpen(false);
+    }
+
     function switchFile(name) {
       if (!Object.prototype.hasOwnProperty.call(state.files, name)) return;
       if (state.activeFile && Object.prototype.hasOwnProperty.call(state.files, state.activeFile)) {
@@ -853,6 +989,7 @@ int main(void) {
       updateEditorLayers();
       scheduleWorkspaceSave();
       codeInput.focus();
+      closeMobileExplorer();
     }
 
     function removeFile(name) {
@@ -1961,13 +2098,28 @@ int main(void) {
     const resizer = document.getElementById('panel-resizer');
     const bottomPanel = document.getElementById('bottom-panel');
     let isResizing = false;
-    resizer.addEventListener('mousedown', () => { isResizing = true; resizer.classList.add('dragging'); });
-    window.addEventListener('mousemove', (e) => {
-      if (!isResizing) return;
-      const newH = window.innerHeight - e.clientY - 24;
-      bottomPanel.style.height = `${Math.max(100, Math.min(window.innerHeight * 0.68, newH))}px`;
+    let resizePointerId = null;
+    resizer.addEventListener('pointerdown', (event) => {
+      isResizing = true;
+      resizePointerId = event.pointerId;
+      resizer.setPointerCapture(event.pointerId);
+      resizer.classList.add('dragging');
+      event.preventDefault();
     });
-    window.addEventListener('mouseup', () => { isResizing = false; resizer.classList.remove('dragging'); });
+    window.addEventListener('pointermove', (e) => {
+      if (!isResizing || e.pointerId !== resizePointerId) return;
+      const newH = window.innerHeight - e.clientY - 24;
+      const maxRatio = window.matchMedia('(max-width: 640px)').matches ? 0.42 : 0.68;
+      bottomPanel.style.height = `${Math.max(100, Math.min(window.innerHeight * maxRatio, newH))}px`;
+    });
+    const finishResize = (event) => {
+      if (!isResizing || event.pointerId !== resizePointerId) return;
+      isResizing = false;
+      resizePointerId = null;
+      resizer.classList.remove('dragging');
+    };
+    window.addEventListener('pointerup', finishResize);
+    window.addEventListener('pointercancel', finishResize);
 
     // =========================================================
     // 8. EVENTS (Keyboard, Toolbar, Examples)
@@ -2123,8 +2275,10 @@ int main(void) {
       showToast(`Downloaded ${state.activeFile}`);
     });
     document.getElementById('toggle-sidebar-btn').addEventListener('click', () => {
-      document.getElementById('sidebar').classList.toggle('hidden');
+      const sidebar = document.getElementById('sidebar');
+      setExplorerOpen(sidebar.classList.contains('hidden'));
     });
+    document.getElementById('sidebar-backdrop').addEventListener('click', () => setExplorerOpen(false));
     document.getElementById('new-file-btn').addEventListener('click', () => {
       const row = document.getElementById('new-file-row');
       row.classList.toggle('hidden');
@@ -2215,9 +2369,7 @@ int main(void) {
     // Init
     window.addEventListener('DOMContentLoaded', () => {
       restoreWorkspace();
-      if (window.matchMedia('(max-width: 640px)').matches) {
-        document.getElementById('sidebar').classList.add('hidden');
-      }
+      setExplorerOpen(!window.matchMedia('(max-width: 640px)').matches);
       codeInput.value = state.activeFile ? state.files[state.activeFile] : '';
       renderFilesAndTabs();
       updateEditorLayers();

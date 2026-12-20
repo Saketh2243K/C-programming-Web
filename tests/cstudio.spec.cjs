@@ -40,6 +40,14 @@ test('builds and initializes the editor without runtime errors', async ({ page }
 test('runs a user-created C file using the local fallback', async ({ page }) => {
   await createHelloProgram(page);
   await page.locator('#compiler-select').selectOption('local');
+  const resizer = await page.locator('#panel-resizer').boundingBox();
+  const panelHeight = await page.locator('#bottom-panel').evaluate(panel => panel.getBoundingClientRect().height);
+  await page.mouse.move(resizer.x + resizer.width / 2, resizer.y + resizer.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(resizer.x + resizer.width / 2, resizer.y - 40, { steps: 3 });
+  await page.mouse.up();
+  const resizedPanelHeight = await page.locator('#bottom-panel').evaluate(panel => panel.getBoundingClientRect().height);
+  expect(resizedPanelHeight).toBeGreaterThan(panelHeight);
   await page.locator('#run-btn').click();
 
   await expect(page.locator('#panel-output')).toContainText('Hello, World from CStudio!');
@@ -247,20 +255,39 @@ test('restores edited files and settings after reload', async ({ page }) => {
   await expect(page.locator('#compiler-select')).toHaveValue('local');
 });
 
-test('fits a narrow viewport and keeps the explorer toggle usable', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.reload();
-  await expect(page.locator('#sidebar')).toBeHidden();
-  const widths = await page.evaluate(() => ({
-    document: document.documentElement.scrollWidth,
-    viewport: window.innerWidth,
-    editor: document.querySelector('#editor-container').getBoundingClientRect().width,
-  }));
-  expect(widths.document).toBe(widths.viewport);
-  expect(widths.editor).toBeGreaterThan(300);
+test('supports phone-width editing, explorer navigation, and running a file', async ({ page }) => {
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.reload();
+    await expect(page.locator('#sidebar')).toBeHidden();
+    const layout = await page.evaluate(() => ({
+      document: document.documentElement.scrollWidth,
+      viewport: window.innerWidth,
+      editor: document.querySelector('#editor-container').getBoundingClientRect().width,
+      toolbar: document.querySelector('#app-toolbar').getBoundingClientRect().height,
+      runButton: document.querySelector('#run-btn').getBoundingClientRect().height,
+      explorerButton: document.querySelector('#toggle-sidebar-btn').getBoundingClientRect().height,
+    }));
+    expect(layout.document).toBe(layout.viewport);
+    expect(layout.editor).toBeGreaterThan(width - 10);
+    expect(layout.toolbar).toBeLessThan(220);
+    expect(layout.runButton).toBeGreaterThanOrEqual(40);
+    expect(layout.explorerButton).toBeGreaterThanOrEqual(40);
 
+    await page.getByRole('button', { name: 'Toggle Explorer' }).click();
+    await expect(page.locator('#sidebar')).toBeVisible();
+    await expect(page.locator('#sidebar-backdrop')).toBeVisible();
+    await page.locator('#sidebar-backdrop').click({ position: { x: width - 5, y: 50 } });
+    await expect(page.locator('#sidebar')).toBeHidden();
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Toggle Explorer' }).click();
-  await expect(page.locator('#sidebar')).toBeVisible();
+  await createHelloProgram(page, 'phone.c');
+  await expect(page.locator('#sidebar')).toBeHidden();
+  await page.locator('#compiler-select').selectOption('local');
+  await page.locator('#run-btn').click();
+  await expect(page.locator('#panel-output')).toContainText('Hello, World from CStudio!');
 });
 
 test('passes WCAG 2.1 A/AA accessibility checks', async ({ page }) => {
