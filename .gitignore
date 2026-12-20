@@ -1,0 +1,8 @@
+node_modules/
+playwright-report/
+test-results/
+supabase/functions/.env
+supabase/.temp/
+.env
+.env.*
+!.env.example

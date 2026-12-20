@@ -1,0 +1,2284 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CStudio — Online C IDE & Real GCC/Clang Compiler</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background-color: #1e1e1e;
+      color: #d4d4d4;
+      font-family: 'Segoe UI', Arial, sans-serif;
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #424242; border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+    ::-webkit-scrollbar-thumb:hover { background: #555555; background-clip: content-box; }
+
+    /* Editor layering */
+    .editor-layer {
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 14px;
+      line-height: 22px;
+      letter-spacing: 0px;
+      tab-size: 4;
+      white-space: pre;
+      word-wrap: normal;
+      padding: 12px 16px;
+      margin: 0;
+      border: 0;
+    }
+
+    #code-input {
+      background: transparent;
+      color: transparent;
+      caret-color: #aeafad;
+      resize: none;
+      outline: none;
+      overflow: auto;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 3;
+    }
+
+    #code-input::selection {
+      background: rgba(38, 79, 120, 0.75);
+      color: transparent;
+    }
+
+    #highlight-layer, #ghost-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    #highlight-layer { z-index: 1; }
+    #ghost-layer { z-index: 2; color: transparent; }
+
+    .ghost-text {
+      color: #6a737d;
+      font-style: italic;
+      opacity: 0.8;
+    }
+
+    /* C Syntax Highlighting (VS Code Dark+) */
+    .tok-keyword { color: #569cd6; font-weight: 500; }
+    .tok-ctrl { color: #c586c0; font-weight: 500; }
+    .tok-type { color: #4ec9b0; }
+    .tok-func { color: #dcdcaa; }
+    .tok-string { color: #ce9178; }
+    .tok-number { color: #b5cea8; }
+    .tok-comment { color: #6a9955; font-style: italic; }
+    .tok-preproc { color: #c586c0; }
+
+    .active-line-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 22px;
+      background: rgba(255, 255, 255, 0.045);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* Resizer handle */
+    #panel-resizer {
+      height: 5px;
+      cursor: row-resize;
+      background: #2b2b2b;
+      transition: background 0.15s;
+    }
+    #panel-resizer:hover, #panel-resizer.dragging {
+      background: #007acc;
+    }
+
+    #remote-consent-dialog {
+      max-width: min(32rem, calc(100vw - 2rem));
+      border: 1px solid #52525b;
+      color: #d4d4d4;
+      background: #252526;
+    }
+
+    #remote-consent-dialog::backdrop {
+      background: rgba(0, 0, 0, 0.72);
+    }
+
+    #lesson-dialog, #share-dialog, #shared-workspace-dialog {
+      max-width: min(42rem, calc(100vw - 2rem));
+      max-height: calc(100vh - 2rem);
+      overflow-y: auto;
+      border: 1px solid #52525b;
+      color: #d4d4d4;
+      background: #252526;
+    }
+
+    #lesson-dialog::backdrop, #share-dialog::backdrop, #shared-workspace-dialog::backdrop {
+      background: rgba(0, 0, 0, 0.72);
+    }
+
+    @media (max-width: 640px) {
+      #sidebar { width: 12rem; }
+      #status-ai { display: none; }
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen bg-vscode-bg text-vscode-text select-none">
+
+  <!-- TOP TOOLBAR -->
+  <header class="h-auto min-h-[44px] bg-vscode-header border-b border-vscode-border flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 shrink-0 z-20">
+    <div class="flex flex-wrap items-center gap-2 min-w-0">
+      <!-- Brand -->
+      <div class="flex items-center gap-2 pr-2 border-r border-vscode-border">
+        <div class="w-6 h-6 rounded-md bg-vscode-accent flex items-center justify-center font-mono font-bold text-white text-xs shadow">C</div>
+        <span class="font-semibold text-sm tracking-tight text-white">CStudio</span>
+      </div>
+
+      <!-- Mobile sidebar toggle -->
+      <button id="toggle-sidebar-btn" title="Toggle Explorer" class="p-1.5 rounded hover:bg-vscode-hover text-vscode-muted hover:text-white transition cursor-pointer">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>
+      </button>
+
+      <!-- Compiler Selector -->
+      <select id="compiler-select" title="Choose Compiler Backend" class="bg-vscode-sidebar border border-vscode-border hover:border-vscode-accent text-xs font-mono text-white rounded-md px-2 py-1 outline-none cursor-pointer">
+        <option value="gcc-head-c">GCC (Supabase Proxy)</option>
+        <option value="clang-head-c">Clang (Supabase Proxy)</option>
+        <option value="local">Local Fallback (JS)</option>
+      </select>
+
+      <!-- Standard & Flags Selector -->
+      <select id="std-select" title="C Standard & Common Flags" class="bg-vscode-sidebar border border-vscode-border hover:border-vscode-accent text-xs font-mono text-white rounded-md px-2 py-1 outline-none cursor-pointer">
+        <option value="-Wall -Wextra -std=c17">-Wall -Wextra -std=c17</option>
+        <option value="-Wall -Wextra -std=c17 -fsanitize=address,undefined -g">Safe Sanitizer (ASan+UBSan)</option>
+        <option value="-Wall -Wextra -std=c11">-Wall -Wextra -std=c11</option>
+        <option value="-Wall -Wextra -std=c99">-Wall -Wextra -std=c99</option>
+        <option value="-Wall -Wextra -std=c23">-Wall -Wextra -std=c23</option>
+        <option value="-O2 -std=c17">-O2 -std=c17</option>
+      </select>
+
+      <!-- Extra Editable Flags Input -->
+      <input id="extra-flags" type="text" placeholder="Extra flags (e.g. -lm)" title="Additional compiler flags" aria-label="Additional compiler flags" class="w-32 bg-vscode-bg border border-vscode-border focus:border-vscode-accent rounded-md px-2 py-1 text-xs font-mono text-sky-300 outline-none" />
+
+      <!-- -lm quick checkbox -->
+      <label class="flex items-center gap-1 text-[11px] font-mono text-vscode-muted hover:text-white cursor-pointer" title="Link Math library (-lm)">
+        <input type="checkbox" id="flag-lm" class="accent-vscode-accent" checked>
+        <span>-lm</span>
+      </label>
+
+      <!-- Interactive Terminal Mode toggle -->
+      <label class="flex items-center gap-1.5 text-[11px] font-medium text-emerald-300 bg-emerald-950/50 border border-emerald-500/40 px-2 py-1 rounded-md cursor-pointer" title="Run scanf/getchar/fgets/gets interactively line-by-line">
+        <input type="checkbox" id="interactive-toggle" class="accent-emerald-500" checked>
+        <span>Interactive</span>
+      </label>
+
+      <!-- Run / Clear Buttons -->
+      <button id="run-btn" class="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white text-xs font-semibold px-3 py-1.5 rounded-md shadow transition cursor-pointer">
+        <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        <span id="run-btn-label">Run</span>
+        <span class="hidden xl:inline text-[10px] font-mono">(Ctrl+Enter)</span>
+      </button>
+
+      <button id="cancel-run-btn" title="Cancel active run" class="hidden flex items-center gap-1 bg-rose-700 hover:bg-rose-600 text-white text-xs font-semibold px-2.5 py-1.5 rounded-md transition cursor-pointer">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9 9h6v6H9z"/></svg>
+        <span>Cancel</span>
+      </button>
+
+      <button id="stop-clear-btn" title="Stop running / Clear Output" class="flex items-center gap-1.5 bg-vscode-active hover:bg-[#46464d] text-vscode-text text-xs px-2.5 py-1.5 rounded-md transition cursor-pointer">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        <span class="hidden sm:inline">Stop / Clear</span>
+      </button>
+    </div>
+
+    <div class="flex items-center gap-2.5">
+      <!-- Clear Engine Badge -->
+      <span id="engine-badge" class="hidden text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md border bg-sky-950/70 border-sky-500/50 text-sky-300">GCC (Supabase Proxy)</span>
+
+      <!-- Exit Code Badge -->
+      <span id="exit-badge" class="hidden text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md border">Exit 0</span>
+
+      <!-- Format -->
+      <button id="format-btn" title="Format structural indentation (does not reflow expressions)" class="hidden md:flex items-center gap-1 bg-vscode-active hover:bg-[#46464d] text-vscode-text text-xs px-2 py-1.5 rounded-md transition cursor-pointer">
+        Format
+      </button>
+
+      <!-- Local C Completion Toggle -->
+      <label class="flex items-center gap-1.5 cursor-pointer text-xs text-vscode-text" title="Toggle local C completions (Tab to accept, Esc to dismiss)">
+        <span class="hidden sm:inline font-medium text-sky-400">C Assist</span>
+        <div class="relative">
+          <input type="checkbox" id="ai-toggle" class="sr-only peer" checked>
+          <div class="w-8 h-4 bg-[#3c3c3c] rounded-full peer peer-checked:bg-vscode-accent transition-colors"></div>
+          <div class="absolute left-0.5 top-0.5 w-3 h-3 bg-white rounded-full transition-transform peer-checked:translate-x-4 shadow"></div>
+        </div>
+      </label>
+
+      <button id="lessons-btn" type="button" class="rounded bg-vscode-active px-2 py-1.5 text-xs text-vscode-text hover:bg-[#46464d]">Lessons</button>
+      <button id="import-workspace-btn" type="button" class="rounded bg-vscode-active px-2 py-1.5 text-xs text-vscode-text hover:bg-[#46464d]" title="Import workspace JSON">Import</button>
+      <button id="export-workspace-btn" type="button" class="rounded bg-vscode-active px-2 py-1.5 text-xs text-vscode-text hover:bg-[#46464d]" title="Export workspace JSON">Export</button>
+      <button id="share-workspace-btn" type="button" class="rounded bg-vscode-active px-2 py-1.5 text-xs text-vscode-text hover:bg-[#46464d]" title="Create a shareable workspace link">Share</button>
+
+      <!-- Download -->
+      <button id="download-btn" title="Download active file" class="flex items-center gap-1 bg-vscode-accent hover:bg-vscode-accentHover text-white text-xs font-medium px-2.5 py-1.5 rounded-md transition cursor-pointer">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>
+        <span class="hidden lg:inline">Download</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <div class="flex flex-1 min-h-0 overflow-hidden relative">
+
+    <!-- EXPLORER SIDEBAR -->
+    <aside id="sidebar" class="w-60 bg-vscode-sidebar border-r border-vscode-border flex flex-col shrink-0 z-10">
+      <div class="h-9 px-3 flex items-center justify-between border-b border-vscode-border/60">
+        <span class="text-[11px] font-semibold tracking-wider uppercase text-vscode-muted">Explorer</span>
+        <button id="new-file-btn" title="New File (.c, .h, .txt, .csv)" class="p-1 rounded hover:bg-vscode-hover text-vscode-muted hover:text-white transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+        </button>
+      </div>
+
+      <!-- Inline new/rename file input -->
+      <div id="new-file-row" class="hidden px-2 py-1.5 border-b border-vscode-border bg-vscode-bg">
+        <input id="new-file-input" type="text" placeholder="utils.c, defs.h, data.txt" aria-label="New workspace filename" class="w-full bg-vscode-sidebar border border-vscode-accent rounded px-2 py-1 text-xs font-mono text-white outline-none" />
+      </div>
+
+      <!-- File List -->
+      <div id="file-list" class="flex-1 overflow-y-auto py-1 space-y-0.5"></div>
+
+      <!-- Quick Examples -->
+      <div class="border-t border-vscode-border p-2.5">
+        <div class="text-[10px] font-semibold uppercase tracking-wider text-vscode-muted mb-1.5">Sample Programs</div>
+        <div class="flex flex-col gap-1">
+          <button data-example="loop" class="text-left text-xs px-2 py-1 rounded bg-emerald-950/40 border border-emerald-500/30 hover:bg-emerald-900/50 text-emerald-200 transition cursor-pointer">Interactive Loop (sum until 0)</button>
+          <button data-example="pointers" class="text-left text-xs px-2 py-1 rounded hover:bg-vscode-hover text-vscode-text transition cursor-pointer">Pointers &amp; malloc Demo</button>
+          <button data-example="structs" class="text-left text-xs px-2 py-1 rounded hover:bg-vscode-hover text-vscode-text transition cursor-pointer">Structs &amp; Arrays</button>
+          <button data-example="fileio" class="text-left text-xs px-2 py-1 rounded hover:bg-vscode-hover text-vscode-text transition cursor-pointer">Virtual File I/O (fopen)</button>
+          <button data-example="math" class="text-left text-xs px-2 py-1 rounded hover:bg-vscode-hover text-vscode-text transition cursor-pointer">Math &amp; Stdin (-lm)</button>
+          <button data-example="hello" class="text-left text-xs px-2 py-1 rounded hover:bg-vscode-hover text-vscode-text transition cursor-pointer">Hello World</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- EDITOR + BOTTOM PANEL -->
+    <main class="flex-1 flex flex-col min-w-0 bg-vscode-bg">
+
+      <!-- EDITOR TAB BAR -->
+      <div id="tab-bar" class="h-9 bg-[#252526] border-b border-vscode-border flex items-center overflow-x-auto shrink-0"></div>
+
+      <!-- CODE EDITOR AREA -->
+      <div id="editor-container" class="flex-1 min-h-[120px] flex relative overflow-hidden bg-vscode-bg select-text">
+        <!-- Line numbers gutter -->
+        <div id="gutter" class="w-12 bg-vscode-bg text-[#858585] text-right pr-3 pt-[12px] font-mono text-[14px] leading-[22px] select-none shrink-0 overflow-hidden border-r border-vscode-border/30"></div>
+
+        <!-- Layered syntax + ghost + textarea -->
+        <div class="relative flex-1 min-w-0 overflow-hidden">
+          <div id="active-line" class="active-line-bar" style="top: 12px;"></div>
+          <pre id="highlight-layer" class="editor-layer" aria-hidden="true"></pre>
+          <pre id="ghost-layer" class="editor-layer" aria-hidden="true"></pre>
+          <textarea id="code-input" class="editor-layer" aria-label="C source code editor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+        </div>
+
+        <!-- Inline completion hint -->
+        <div id="ghost-hint" class="hidden absolute right-4 bottom-3 z-10 bg-vscode-sidebar/95 border border-vscode-border text-[11px] text-vscode-muted px-2.5 py-1 rounded-md shadow-lg flex items-center gap-2 pointer-events-none">
+          <span class="text-sky-400 font-medium">C Assist</span>
+          <span><kbd class="px-1 py-0.5 rounded bg-vscode-active text-white font-mono text-[10px]">Tab</kbd> accept</span>
+          <span><kbd class="px-1 py-0.5 rounded bg-vscode-active text-white font-mono text-[10px]">Esc</kbd> dismiss</span>
+        </div>
+      </div>
+
+      <!-- RESIZER -->
+      <div id="panel-resizer" title="Drag to resize panel"></div>
+
+      <!-- BOTTOM PANEL (Output / Input / Problems) -->
+      <section id="bottom-panel" class="h-60 bg-vscode-panel flex flex-col shrink-0" aria-label="Program output and diagnostics">
+        <!-- Panel Tabs -->
+        <div class="h-9 border-b border-vscode-border bg-[#202020] flex items-center justify-between px-3 shrink-0">
+          <div class="flex items-center gap-1">
+            <button data-panel="output" class="panel-tab px-3 py-1.5 text-xs font-medium border-b-2 border-vscode-accent text-white cursor-pointer">
+              Output
+            </button>
+            <button data-panel="stdin" class="panel-tab px-3 py-1.5 text-xs font-medium border-b-2 border-transparent text-vscode-muted hover:text-white cursor-pointer">
+              Input (stdin)
+            </button>
+            <button data-panel="problems" class="panel-tab px-3 py-1.5 text-xs font-medium border-b-2 border-transparent text-vscode-muted hover:text-white cursor-pointer flex items-center gap-1.5">
+              Problems
+              <span id="problem-count" class="px-1.5 py-0.2 rounded-full text-[10px] bg-vscode-active text-vscode-muted">0</span>
+            </button>
+          </div>
+          <div id="run-meta" class="text-[11px] font-mono text-vscode-muted hidden sm:block">Ready</div>
+        </div>
+
+        <!-- Panel Contents -->
+        <div class="flex-1 min-h-0 overflow-auto p-3 font-mono text-[13px] leading-relaxed select-text">
+          <!-- Guardrail Confirmation Banner -->
+          <div id="guardrail-banner" class="hidden mb-2.5 p-2.5 rounded-md bg-amber-950/75 border border-amber-500/60 text-amber-100 text-xs font-sans flex flex-wrap items-center justify-between gap-2">
+            <div id="guardrail-summary">Potential C bugs detected before running.</div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button id="guardrail-fix-btn" class="px-2.5 py-1 rounded bg-vscode-active hover:bg-[#4a4a52] text-white font-medium cursor-pointer">Review Issues</button>
+              <button id="guardrail-run-anyway-btn" class="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer">Run Anyway</button>
+            </div>
+          </div>
+
+          <!-- Output View -->
+          <div id="panel-output" class="space-y-2">
+            <div class="text-vscode-muted text-xs">
+              Welcome to <strong class="text-white">CStudio</strong>! Compile with GCC/Clang through the Supabase proxy, or try the limited local JS fallback. Workspaces auto-save in this browser. Remote runs send your source, workspace files, and stdin to the proxy and Wandbox; don't include secrets. Click <strong class="text-emerald-400">Run</strong> or press <kbd class="px-1 py-0.5 rounded bg-vscode-active text-white text-[11px]">Ctrl+Enter</kbd>.
+            </div>
+          </div>
+
+          <!-- Interactive Terminal Live Prompt (shown during interactive sessions) -->
+          <div id="interactive-prompt" class="hidden mt-2 pt-2 border-t border-vscode-border/60 flex items-center gap-2">
+            <span class="text-emerald-400 font-bold select-none">&gt;</span>
+            <input id="interactive-input" type="text" autocomplete="off" spellcheck="false" placeholder="Type input and press Enter..." aria-label="Interactive program input" class="flex-1 bg-[#1e1e1e] border border-emerald-500/60 focus:border-emerald-400 rounded px-2.5 py-1 text-xs font-mono text-white outline-none" />
+            <button id="interactive-send-btn" class="bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold px-2.5 py-1 rounded cursor-pointer">Send</button>
+          </div>
+
+          <!-- Stdin View -->
+          <div id="panel-stdin" class="hidden h-full flex flex-col gap-2">
+            <p class="text-[11px] font-sans text-vscode-muted"><strong>Batch Stdin:</strong> Paste multi-line input here to run all at once. If this box is empty and <strong>Interactive</strong> is checked, CStudio runs in Interactive Terminal Mode for <code class="text-amber-300">scanf()</code> / <code class="text-amber-300">fgets()</code> / <code class="text-amber-300">getchar()</code>.</p>
+            <textarea id="stdin-input" placeholder="e.g.&#10;12 30&#10;Hello" aria-label="Batch standard input" class="flex-1 w-full bg-[#1e1e1e] border border-vscode-border focus:border-vscode-accent rounded-md p-2.5 text-xs font-mono text-white outline-none resize-none"></textarea>
+          </div>
+
+          <!-- Problems View -->
+          <div id="panel-problems" class="hidden space-y-1.5"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- BOTTOM STATUS BAR -->
+  <footer class="h-6 bg-vscode-accent text-white text-[11px] flex items-center justify-between px-3 shrink-0 z-20">
+    <div class="flex items-center gap-4">
+      <span id="status-ai" class="flex items-center gap-1.5">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-300"></span>
+        <span>C completion: Local</span>
+      </span>
+      <span id="status-backend" class="hidden sm:inline opacity-90">Backend: Supabase proxy</span>
+    </div>
+    <div class="flex items-center gap-4 font-mono">
+      <span id="status-pos">Ln 1, Col 1</span>
+      <span class="hidden sm:inline">UTF-8</span>
+      <span id="status-lang">C17</span>
+    </div>
+  </footer>
+
+  <input id="workspace-file-input" type="file" accept=".json,application/json" class="hidden" aria-label="Choose a CStudio workspace JSON file" />
+
+  <dialog id="lesson-dialog" class="w-full rounded-lg p-5 shadow-2xl" aria-labelledby="lesson-title">
+    <div class="mb-4 flex items-start justify-between gap-4">
+      <div>
+        <h2 id="lesson-title" class="text-lg font-semibold text-white">C lessons &amp; exercises</h2>
+        <p class="mt-1 text-xs text-vscode-muted">Load a starter program, then run its input/output tests with the selected compiler.</p>
+      </div>
+      <button id="lesson-close-btn" type="button" class="rounded px-2 py-1 text-vscode-muted hover:bg-vscode-hover hover:text-white" aria-label="Close lessons">Close</button>
+    </div>
+    <label for="lesson-select" class="mb-1 block text-xs font-medium text-vscode-muted">Lesson</label>
+    <select id="lesson-select" class="mb-3 w-full rounded border border-vscode-border bg-vscode-bg px-2 py-2 text-sm text-white"></select>
+    <div id="lesson-description" class="mb-3 rounded border border-vscode-border bg-vscode-bg p-3 text-sm leading-relaxed"></div>
+    <div>
+      <h3 class="mb-1 text-xs font-semibold uppercase tracking-wide text-vscode-muted">Public test cases</h3>
+      <div id="lesson-test-cases" class="space-y-1"></div>
+    </div>
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
+      <div id="lesson-progress" class="text-xs text-vscode-muted" aria-live="polite"></div>
+      <div class="flex gap-2">
+        <button id="lesson-load-btn" type="button" class="rounded bg-vscode-active px-3 py-2 text-sm text-white hover:bg-[#46464d]">Load starter</button>
+        <button id="lesson-check-btn" type="button" class="rounded bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-600">Run tests</button>
+      </div>
+    </div>
+    <div id="lesson-test-results" class="mt-3 space-y-1" role="status" aria-live="polite"></div>
+  </dialog>
+
+  <dialog id="share-dialog" class="w-full rounded-lg p-5 shadow-2xl" aria-labelledby="share-title">
+    <h2 id="share-title" class="mb-2 text-base font-semibold text-white">Share this workspace</h2>
+    <p class="mb-3 text-sm leading-relaxed">Anyone with this link can read the included source and workspace files. The workspace is encoded in the URL fragment; CStudio's web server does not receive it. Do not share secrets.</p>
+    <label for="share-url-input" class="mb-1 block text-xs font-medium text-vscode-muted">Share link</label>
+    <input id="share-url-input" type="text" readonly class="w-full rounded border border-vscode-border bg-vscode-bg px-2 py-2 text-xs text-white" />
+    <div class="mt-3 flex justify-end gap-2">
+      <button id="share-close-btn" type="button" class="rounded bg-vscode-active px-3 py-2 text-sm text-white hover:bg-[#46464d]">Close</button>
+      <button id="share-copy-btn" type="button" class="rounded bg-vscode-accent px-3 py-2 text-sm font-semibold text-white hover:bg-vscode-accentHover">Copy link</button>
+    </div>
+  </dialog>
+
+  <dialog id="shared-workspace-dialog" class="w-full rounded-lg p-5 shadow-2xl" aria-labelledby="shared-workspace-title">
+    <h2 id="shared-workspace-title" class="mb-2 text-base font-semibold text-white">A shared workspace link was opened</h2>
+    <p class="mb-4 text-sm leading-relaxed">Loading it will replace the current in-browser workspace. Only load links from people you trust. The shared code stays in this URL until you load or dismiss it.</p>
+    <div class="flex flex-wrap justify-end gap-2">
+      <button id="shared-workspace-keep-btn" type="button" class="rounded bg-vscode-active px-3 py-2 text-sm text-white hover:bg-[#46464d]">Keep my workspace</button>
+      <button id="shared-workspace-load-btn" type="button" class="rounded bg-vscode-accent px-3 py-2 text-sm font-semibold text-white hover:bg-vscode-accentHover">Load shared workspace</button>
+    </div>
+  </dialog>
+
+  <!-- TOAST (never uses alert/confirm) -->
+  <div id="toast" class="hidden fixed bottom-9 right-4 z-50 bg-vscode-sidebar border border-vscode-border text-white text-xs px-3.5 py-2 rounded-md shadow-xl"></div>
+
+  <dialog id="remote-consent-dialog" class="w-full rounded-lg p-5 shadow-2xl" aria-labelledby="remote-consent-title" aria-describedby="remote-consent-description">
+    <h2 id="remote-consent-title" class="mb-2 text-base font-semibold text-white">Remote compilation privacy</h2>
+    <p id="remote-consent-description" class="mb-4 text-sm leading-relaxed">
+      Continuing sends your C source, workspace files, compiler flags, and stdin to CStudio's Supabase compile proxy, which forwards them to Wandbox for compilation and execution. Both are external services. Do not submit passwords, access tokens, or other private data. The local JS fallback runs in this browser but supports only a small subset of C.
+    </p>
+    <div class="flex flex-wrap justify-end gap-2">
+      <button id="remote-consent-cancel" type="button" class="rounded bg-vscode-active px-3 py-2 text-sm text-white hover:bg-[#46464d]">Cancel</button>
+      <button id="remote-consent-continue" type="button" class="rounded bg-vscode-accent px-3 py-2 text-sm font-semibold text-white hover:bg-vscode-accentHover">Continue and send workspace</button>
+    </div>
+  </dialog>
+
+  <script src="./supabase-config.js"></script>
+  <script>
+    // =========================================================
+    // 1. DEFAULT WORKSPACE & EXAMPLES
+    // =========================================================
+    const EXAMPLES = {
+      loop: `#include <stdio.h>
+
+int main(void) {
+    int num = 0;
+    int sum = 0;
+
+    printf("=== Interactive Sum Loop (enter 0 to stop) ===\\n");
+    while (1) {
+        printf("Enter a number: ");
+        fflush(stdout);
+        if (scanf("%d", &num) != 1 || num == 0) {
+            break;
+        }
+        sum += num;
+        printf("Running sum = %d\\n", sum);
+    }
+
+    printf("Final sum = %d\\n", sum);
+    return 0;
+}
+`,
+      structs: `#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+    int roll;
+    char name[24];
+    float marks;
+} Student;
+
+int main(void) {
+    Student cls[3] = {
+        {101, "Aarav", 91.5f},
+        {102, "Diya",  87.0f},
+        {103, "Rohan", 95.2f}
+    };
+
+    printf("Roll | Name   | Marks\\n");
+    printf("-----+--------+------\\n");
+    for (int i = 0; i < 3; i++) {
+        printf("%-4d | %-6s | %.1f\\n", cls[i].roll, cls[i].name, cls[i].marks);
+    }
+    return 0;
+}
+`,
+      pointers: `#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "node.h"
+
+int main(void) {
+    // Dynamic memory allocation + struct pointer demo
+    int count = 3;
+    Node *list = (Node *)malloc(count * sizeof(Node));
+    if (!list) {
+        fprintf(stderr, "Memory allocation failed!\\n");
+        return 1;
+    }
+
+    const char *names[] = {"Alpha", "Beta", "Gamma"};
+    for (int i = 0; i < count; i++) {
+        list[i].id = i + 1;
+        list[i].score = (i + 1) * 32.5;
+        strncpy(list[i].label, names[i], sizeof(list[i].label) - 1);
+        list[i].label[sizeof(list[i].label) - 1] = '\\0';
+    }
+
+    printf("=== Pointer & Struct Demo (Real GCC/Clang) ===\\n");
+    for (Node *p = list; p < list + count; p++) {
+        printf("[%d] %-6s | score = %.1f | addr = %p\\n",
+               p->id, p->label, p->score, (void *)p);
+    }
+
+    free(list);
+    return 0;
+}
+`,
+      fileio: `#include <stdio.h>
+
+int main(void) {
+    FILE *fp = fopen("data.txt", "r");
+    if (!fp) {
+        fprintf(stderr, "Could not open data.txt\\n");
+        return 1;
+    }
+
+    char line[128];
+    int n = 1;
+    printf("Reading virtual file data.txt:\\n");
+    while (fgets(line, sizeof(line), fp)) {
+        printf("%2d: %s", n++, line);
+    }
+    fclose(fp);
+    return 0;
+}
+`,
+      math: `#include <stdio.h>
+#include <math.h>
+
+int main(void) {
+    double a = 3.0, b = 4.0;
+    printf("Enter two sides (default 3 4): ");
+    if (scanf("%lf %lf", &a, &b) != 2) {
+        fprintf(stderr, "(Using defaults 3.0 and 4.0)\\n");
+    }
+    double c = sqrt(a * a + b * b);
+    printf("Hypotenuse = %.4f\\n", c);
+    return 0;
+}
+`,
+      hello: `#include <stdio.h>
+
+int main(void) {
+    printf("Hello, World from CStudio!\\n");
+    return 0;
+}
+`
+    };
+
+    const LESSONS = [
+      {
+        id: 'hello-output',
+        title: '1. First program: exact output',
+        description: 'Use printf to print exactly "Hello, CStudio!" followed by a newline. Automated checking compares both output and exit status.',
+        starter: `#include <stdio.h>
+
+int main(void) {
+    // TODO: print Hello, CStudio! followed by a newline.
+    return 0;
+}
+`,
+        tests: [{ label: 'Greeting', stdin: '', expected: 'Hello, CStudio!\n' }],
+      },
+      {
+        id: 'add-two-numbers',
+        title: '2. Input and arithmetic',
+        description: 'Read two integers from stdin and print their sum followed by a newline. Keep the output free of prompts so the tests can compare it exactly.',
+        starter: `#include <stdio.h>
+
+int main(void) {
+    int a = 0;
+    int b = 0;
+    // TODO: read two integers with scanf.
+    // TODO: print their sum followed by a newline.
+    return 0;
+}
+`,
+        tests: [
+          { label: 'Positive numbers', stdin: '2 3', expected: '5\n' },
+          { label: 'Mixed signs', stdin: '-4 9', expected: '5\n' },
+        ],
+      },
+      {
+        id: 'sum-loop',
+        title: '3. Loops and accumulation',
+        description: 'Read n and print the sum of every integer from 1 through n. Use a loop and test the boundary case n = 1.',
+        starter: `#include <stdio.h>
+
+int main(void) {
+    int n = 0;
+    int sum = 0;
+    // TODO: read n, then add 1 through n to sum.
+    // TODO: print sum followed by a newline.
+    return 0;
+}
+`,
+        tests: [
+          { label: 'Several values', stdin: '4', expected: '10\n' },
+          { label: 'Boundary value', stdin: '1', expected: '1\n' },
+        ],
+      },
+    ];
+
+    const state = {
+      files: {
+        'main.c': EXAMPLES.loop,
+        'node.h': `#ifndef NODE_H\n#define NODE_H\n\ntypedef struct {\n    int id;\n    double score;\n    char label[16];\n} Node;\n\n#endif\n`,
+        'data.txt': `CStudio virtual file\nLine 2: fopen() works on Wandbox!\nLine 3: Edit me in the Explorer.\n`
+      },
+      activeFile: 'main.c',
+      ghostEnabled: true,
+      ghostSuggestion: '',
+      ghostCursorPos: -1,
+      completedLessons: [],
+      activePanel: 'output',
+      abortController: null,
+      problems: [],
+      guardrailBypassOnce: false,
+      runTimerId: null,
+      timedOut: false,
+      remoteCompileConsent: false,
+      pendingRemoteAction: null,
+      pendingSharedWorkspace: null,
+      interactive: {
+        active: false,
+        buffer: '',
+        stepCount: 0,
+        lastOutput: '',
+        lastStderr: '',
+      },
+    };
+
+    // DOM Refs
+    const fileListEl = document.getElementById('file-list');
+    const tabBarEl = document.getElementById('tab-bar');
+    const codeInput = document.getElementById('code-input');
+    const highlightLayer = document.getElementById('highlight-layer');
+    const ghostLayer = document.getElementById('ghost-layer');
+    const ghostHint = document.getElementById('ghost-hint');
+    const gutter = document.getElementById('gutter');
+    const activeLineEl = document.getElementById('active-line');
+    const statusPos = document.getElementById('status-pos');
+    const statusBackend = document.getElementById('status-backend');
+    const statusLang = document.getElementById('status-lang');
+    const outputEl = document.getElementById('panel-output');
+    const stdinEl = document.getElementById('stdin-input');
+    const problemsEl = document.getElementById('panel-problems');
+    const problemCountEl = document.getElementById('problem-count');
+    const runMetaEl = document.getElementById('run-meta');
+    const exitBadgeEl = document.getElementById('exit-badge');
+    const engineBadgeEl = document.getElementById('engine-badge');
+    const interactiveToggle = document.getElementById('interactive-toggle');
+    const interactivePrompt = document.getElementById('interactive-prompt');
+    const interactiveInput = document.getElementById('interactive-input');
+    const interactiveSendBtn = document.getElementById('interactive-send-btn');
+    const compilerSelect = document.getElementById('compiler-select');
+    const stdSelect = document.getElementById('std-select');
+    const extraFlagsInput = document.getElementById('extra-flags');
+    const flagLmCheckbox = document.getElementById('flag-lm');
+    const runBtn = document.getElementById('run-btn');
+    const runBtnLabel = document.getElementById('run-btn-label');
+    const cancelRunBtn = document.getElementById('cancel-run-btn');
+    const guardrailBanner = document.getElementById('guardrail-banner');
+    const guardrailSummary = document.getElementById('guardrail-summary');
+    const guardrailFixBtn = document.getElementById('guardrail-fix-btn');
+    const guardrailRunAnywayBtn = document.getElementById('guardrail-run-anyway-btn');
+    const toastEl = document.getElementById('toast');
+    const remoteConsentDialog = document.getElementById('remote-consent-dialog');
+
+    const C_KEYWORDS = new Set([
+      'auto', 'break', 'case', 'char', 'const', 'continue', 'default', 'do',
+      'double', 'else', 'enum', 'extern', 'float', 'for', 'goto', 'if',
+      'inline', 'int', 'long', 'register', 'restrict', 'return', 'short',
+      'signed', 'sizeof', 'static', 'struct', 'switch', 'typedef', 'union',
+      'unsigned', 'void', 'volatile', 'while', '_Bool', '_Complex',
+    ]);
+    const C_TYPES = new Set(['bool', 'FILE', 'size_t', 'ptrdiff_t', 'NULL']);
+    const C_CONTROL = new Set(['break', 'case', 'continue', 'default', 'do', 'else', 'for', 'goto', 'if', 'return', 'switch', 'while']);
+
+    let toastTimer = null;
+    let workspaceSaveTimer = null;
+    const workspaceStorageKey = 'cstudio.workspace.v1';
+    const MAX_WORKSPACE_FILES = 50;
+    const MAX_WORKSPACE_TEXT = 1000000;
+    const MAX_SHARE_TOKEN_LENGTH = 12000;
+    function showToast(msg, isError = false) {
+      toastEl.textContent = msg;
+      toastEl.className = `fixed bottom-9 right-4 z-50 text-white text-xs px-3.5 py-2 rounded-md shadow-xl border ${
+        isError ? 'bg-red-900/90 border-red-500' : 'bg-vscode-sidebar border-vscode-accent'
+      }`;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 2600);
+    }
+
+    function saveWorkspace() {
+      try {
+        localStorage.setItem(workspaceStorageKey, JSON.stringify({
+          files: state.files,
+          activeFile: state.activeFile,
+          stdin: stdinEl.value,
+          compiler: compilerSelect.value,
+          standard: stdSelect.value,
+          extraFlags: extraFlagsInput.value,
+          linkMath: flagLmCheckbox.checked,
+          interactive: interactiveToggle.checked,
+          ghostEnabled: state.ghostEnabled,
+          completedLessons: state.completedLessons,
+        }));
+      } catch (error) {
+        console.error('Could not save the CStudio workspace locally.', error);
+        showToast('Workspace autosave failed. Download important files to keep a copy.', true);
+      }
+    }
+
+    function scheduleWorkspaceSave() {
+      clearTimeout(workspaceSaveTimer);
+      workspaceSaveTimer = setTimeout(saveWorkspace, 300);
+    }
+
+    function normalizeWorkspace(raw) {
+      if (raw && raw.format === 'cstudio-workspace' && raw.version !== 1) {
+        throw new Error(`Unsupported workspace version: ${raw.version}`);
+      }
+      const saved = raw && raw.format === 'cstudio-workspace' ? raw.workspace : raw;
+      if (!saved || typeof saved !== 'object' || !saved.files || typeof saved.files !== 'object' || Array.isArray(saved.files)) {
+        throw new Error('Workspace must contain a files object.');
+      }
+      const entries = Object.entries(saved.files);
+      if (!entries.length || entries.length > MAX_WORKSPACE_FILES) {
+        throw new Error(`Workspace must contain between 1 and ${MAX_WORKSPACE_FILES} files.`);
+      }
+      const files = Object.create(null);
+      let totalChars = 0;
+      for (const [name, content] of entries) {
+        if (!/^[A-Za-z0-9._-]+\.(?:c|h|txt|csv)$/i.test(name) || typeof content !== 'string') {
+          throw new Error(`Invalid workspace file: ${name}`);
+        }
+        if (Object.keys(files).some(existing => existing.toLowerCase() === name.toLowerCase())) {
+          throw new Error(`Duplicate workspace filename: ${name}`);
+        }
+        totalChars += content.length;
+        if (totalChars > MAX_WORKSPACE_TEXT) throw new Error('Workspace source exceeds the 1 MB limit.');
+        files[name] = content;
+      }
+      if (typeof files['main.c'] !== 'string') throw new Error('Workspace must include main.c.');
+      if (typeof saved.stdin === 'string' && saved.stdin.length > 100000) throw new Error('Workspace stdin exceeds the 100 KB limit.');
+      if (typeof saved.extraFlags === 'string' && saved.extraFlags.length > 1024) throw new Error('Additional compiler flags exceed the 1 KB limit.');
+
+      const optionValue = (select, value) =>
+        Array.from(select.options).some(option => option.value === value) ? value : select.value;
+      return {
+        files,
+        activeFile: typeof saved.activeFile === 'string' && Object.prototype.hasOwnProperty.call(files, saved.activeFile)
+          ? saved.activeFile
+          : 'main.c',
+        stdin: typeof saved.stdin === 'string' ? saved.stdin : '',
+        compiler: optionValue(compilerSelect, saved.compiler),
+        standard: optionValue(stdSelect, saved.standard),
+        extraFlags: typeof saved.extraFlags === 'string' ? saved.extraFlags : '',
+        linkMath: typeof saved.linkMath === 'boolean' ? saved.linkMath : flagLmCheckbox.checked,
+        interactive: typeof saved.interactive === 'boolean' ? saved.interactive : interactiveToggle.checked,
+        ghostEnabled: typeof saved.ghostEnabled === 'boolean' ? saved.ghostEnabled : true,
+        completedLessons: Array.isArray(saved.completedLessons)
+          ? saved.completedLessons.filter(id => LESSONS.some(lesson => lesson.id === id))
+          : [],
+      };
+    }
+
+    function applyWorkspace(workspace, persist = true) {
+      state.files = workspace.files;
+      state.activeFile = workspace.activeFile;
+      state.completedLessons = workspace.completedLessons;
+      stdinEl.value = workspace.stdin;
+      compilerSelect.value = workspace.compiler;
+      stdSelect.value = workspace.standard;
+      extraFlagsInput.value = workspace.extraFlags;
+      flagLmCheckbox.checked = workspace.linkMath;
+      interactiveToggle.checked = workspace.interactive;
+      state.ghostEnabled = workspace.ghostEnabled;
+      document.getElementById('ai-toggle').checked = state.ghostEnabled;
+      codeInput.value = state.files[state.activeFile];
+      codeInput.setSelectionRange(0, 0);
+      dismissGhost();
+      renderFilesAndTabs();
+      updateEditorLayers();
+      statusBackend.textContent = `Backend: ${compilerSelect.options[compilerSelect.selectedIndex].text}`;
+      const standard = stdSelect.value.match(/std=(c\d+)/);
+      statusLang.textContent = standard ? standard[1].toUpperCase() : 'C';
+      updateAssistStatus();
+      if (persist) saveWorkspace();
+    }
+
+    function restoreWorkspace() {
+      let serialized;
+      try {
+        serialized = localStorage.getItem(workspaceStorageKey);
+      } catch (error) {
+        console.error('Could not read the saved CStudio workspace.', error);
+        showToast('Browser storage is unavailable; this workspace will not persist.', true);
+        return;
+      }
+      if (!serialized) return;
+
+      try {
+        applyWorkspace(normalizeWorkspace(JSON.parse(serialized)), false);
+      } catch (error) {
+        console.error('Could not restore the saved CStudio workspace.', error);
+        showToast('Saved workspace could not be restored; starting with examples.', true);
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function highlightCCode(code) {
+      const tokenPattern = /#\s*[A-Za-z_]\w*|\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b[A-Za-z_]\w*\b|\b\d+(?:\.\d+)?(?:[uUlLfF]*)\b/g;
+      let html = '';
+      let lastIndex = 0;
+      let match;
+      while ((match = tokenPattern.exec(code)) !== null) {
+        html += escapeHtml(code.slice(lastIndex, match.index));
+        const token = match[0];
+        let className = '';
+        if (/^#/.test(token)) className = 'tok-preproc';
+        else if (/^(?:\/\*|\/\/)/.test(token)) className = 'tok-comment';
+        else if (/^["']/.test(token)) className = 'tok-string';
+        else if (/^\d/.test(token)) className = 'tok-number';
+        else if (C_CONTROL.has(token)) className = 'tok-ctrl';
+        else if (C_KEYWORDS.has(token)) className = 'tok-keyword';
+        else if (C_TYPES.has(token)) className = 'tok-type';
+        else if (/^[A-Za-z_]\w*$/.test(token) && /\s*\(/.test(code.slice(match.index + token.length))) className = 'tok-func';
+        html += className ? `<span class="${className}">${escapeHtml(token)}</span>` : escapeHtml(token);
+        lastIndex = tokenPattern.lastIndex;
+      }
+      html += escapeHtml(code.slice(lastIndex));
+      return html || ' ';
+    }
+
+    function updateEditorLayers() {
+      const code = codeInput.value;
+      highlightLayer.innerHTML = highlightCCode(code);
+      gutter.innerHTML = Array.from({ length: Math.max(1, code.split('\n').length) }, (_, index) => index + 1).join('<br>');
+
+      const cursor = codeInput.selectionStart;
+      const beforeCursor = code.slice(0, cursor);
+      const line = beforeCursor.split('\n').length;
+      const column = beforeCursor.length - beforeCursor.lastIndexOf('\n');
+      statusPos.textContent = `Ln ${line}, Col ${column}`;
+      activeLineEl.style.top = `${12 + (line - 1) * 22 - codeInput.scrollTop}px`;
+
+      const suggestion = state.ghostEnabled && state.ghostSuggestion && cursor === state.ghostCursorPos
+        ? `<span class="ghost-text">${escapeHtml(state.ghostSuggestion)}</span>`
+        : '';
+      ghostLayer.innerHTML = `${escapeHtml(code.slice(0, cursor))}${suggestion}${escapeHtml(code.slice(cursor))}`;
+      syncScroll();
+    }
+
+    function syncScroll() {
+      highlightLayer.scrollTop = codeInput.scrollTop;
+      highlightLayer.scrollLeft = codeInput.scrollLeft;
+      ghostLayer.scrollTop = codeInput.scrollTop;
+      ghostLayer.scrollLeft = codeInput.scrollLeft;
+      gutter.scrollTop = codeInput.scrollTop;
+      const line = codeInput.value.slice(0, codeInput.selectionStart).split('\n').length;
+      activeLineEl.style.top = `${12 + (line - 1) * 22 - codeInput.scrollTop}px`;
+    }
+
+    function renderFilesAndTabs() {
+      const names = Object.keys(state.files);
+      fileListEl.innerHTML = names.map(name => `
+        <div class="group flex items-center px-2">
+          <button type="button" data-file="${escapeHtml(name)}" class="min-w-0 flex-1 truncate rounded px-2 py-1 text-left text-xs font-mono ${name === state.activeFile ? 'bg-vscode-active text-white' : 'text-vscode-text hover:bg-vscode-hover'}">${escapeHtml(name)}</button>
+          ${name !== 'main.c' ? `<button type="button" data-remove-file="${escapeHtml(name)}" title="Close ${escapeHtml(name)}" class="hidden rounded px-1 text-vscode-muted hover:bg-vscode-hover hover:text-white group-hover:inline">×</button>` : ''}
+        </div>
+      `).join('');
+      tabBarEl.innerHTML = names.map(name => `
+        <button type="button" data-file="${escapeHtml(name)}" class="flex h-full shrink-0 items-center gap-2 border-r border-vscode-border px-3 text-xs ${name === state.activeFile ? 'bg-vscode-bg text-white' : 'bg-[#252526] text-vscode-muted hover:text-white'}">
+          <span>${escapeHtml(name)}</span>
+          ${name !== 'main.c' ? `<span data-remove-file="${escapeHtml(name)}" title="Close ${escapeHtml(name)}" class="text-vscode-muted hover:text-white">×</span>` : ''}
+        </button>
+      `).join('');
+
+      [fileListEl, tabBarEl].forEach(container => {
+        container.querySelectorAll('[data-file]').forEach(button => {
+          button.addEventListener('click', event => {
+            const removeName = event.target.closest('[data-remove-file]');
+            if (removeName) {
+              event.stopPropagation();
+              removeFile(removeName.dataset.removeFile);
+              return;
+            }
+            switchFile(button.dataset.file);
+          });
+        });
+        container.querySelectorAll('[data-remove-file]').forEach(button => {
+          button.addEventListener('click', event => {
+            event.stopPropagation();
+            removeFile(button.dataset.removeFile);
+          });
+        });
+      });
+    }
+
+    function switchFile(name) {
+      if (!Object.prototype.hasOwnProperty.call(state.files, name)) return;
+      state.files[state.activeFile] = codeInput.value;
+      state.activeFile = name;
+      codeInput.value = state.files[name];
+      codeInput.setSelectionRange(0, 0);
+      dismissGhost();
+      renderFilesAndTabs();
+      updateEditorLayers();
+      scheduleWorkspaceSave();
+      codeInput.focus();
+    }
+
+    function removeFile(name) {
+      if (name === 'main.c' || !Object.prototype.hasOwnProperty.call(state.files, name)) return;
+      delete state.files[name];
+      if (state.activeFile === name) state.activeFile = 'main.c';
+      codeInput.value = state.files[state.activeFile];
+      renderFilesAndTabs();
+      updateEditorLayers();
+      scheduleWorkspaceSave();
+      showToast(`Closed ${name}`);
+    }
+
+    function buildCompilerOptions() {
+      const flags = [...stdSelect.value.split(/\s+/), ...extraFlagsInput.value.trim().split(/\s+/)]
+        .filter(Boolean);
+      if (flagLmCheckbox.checked && !flags.includes('-lm')) flags.push('-lm');
+      return [...new Set(flags)].join(' ');
+    }
+
+    function parseCompilerDiagnostics(stderr) {
+      return String(stderr || '').split(/\r?\n/).flatMap(line => {
+        const match = line.match(/^(.*?):(\d+):(?:(\d+):)?\s*(fatal error|error|warning|note):\s*(.*)$/i);
+        if (!match) return [];
+        return [{
+          file: match[1] || state.activeFile,
+          line: Number(match[2]),
+          column: match[3] ? Number(match[3]) : null,
+          severity: match[4].toLowerCase().replace('fatal ', ''),
+          message: match[5],
+        }];
+      });
+    }
+
+    function renderProblems(problems) {
+      state.problems = problems;
+      problemCountEl.textContent = String(problems.length);
+      problemsEl.innerHTML = problems.length
+        ? problems.map(problem => `
+          <button type="button" data-problem-file="${escapeHtml(problem.file || state.activeFile)}" data-problem-line="${Number(problem.line) || 1}" class="block w-full rounded border border-vscode-border/60 px-2.5 py-2 text-left hover:bg-vscode-hover">
+            <span class="${problem.severity === 'error' ? 'text-red-300' : problem.severity === 'warning' ? 'text-amber-300' : 'text-sky-300'}">${escapeHtml(problem.severity || 'info')}</span>
+            <span class="text-vscode-muted">${escapeHtml(problem.file || state.activeFile)}:${Number(problem.line) || 1}${problem.column ? `:${Number(problem.column)}` : ''}</span>
+            <span class="text-vscode-text">${escapeHtml(problem.message || '')}</span>
+            ${problem.tip ? `<span class="mt-1 block text-[11px] text-vscode-muted">${escapeHtml(problem.tip)}</span>` : ''}
+          </button>
+        `).join('')
+        : '<div class="px-2 py-1 text-xs text-vscode-muted">No problems detected.</div>';
+      problemsEl.querySelectorAll('[data-problem-file]').forEach(button => {
+        button.addEventListener('click', () => {
+          const file = button.dataset.problemFile;
+          if (Object.prototype.hasOwnProperty.call(state.files, file)) switchFile(file);
+          const line = Math.max(1, Number(button.dataset.problemLine) || 1);
+          const offset = codeInput.value.split('\n').slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0);
+          codeInput.focus();
+          codeInput.setSelectionRange(offset, offset);
+          updateEditorLayers();
+        });
+      });
+    }
+
+    function renderOutput({ stdout = '', stderr = '', banner = '', exitCode = 0, ms = '', source = '' }) {
+      const pieces = [];
+      if (banner) pieces.push(`<div class="space-y-2">${banner}</div>`);
+      if (stdout) pieces.push(`<pre class="whitespace-pre-wrap break-words text-vscode-text">${escapeHtml(stdout)}</pre>`);
+      if (stderr) pieces.push(`<pre class="whitespace-pre-wrap break-words text-red-300/95">${escapeHtml(stderr)}</pre>`);
+      if (!stdout && !stderr) pieces.push('<div class="text-xs text-vscode-muted">(no output)</div>');
+      pieces.push(`<div class="border-t border-vscode-border/50 pt-1 text-[11px] text-vscode-muted">Exit ${escapeHtml(String(exitCode))}${source ? ` • ${escapeHtml(source)}` : ''}${ms !== '' ? ` • ${escapeHtml(String(ms))} ms` : ''}</div>`);
+      outputEl.innerHTML = pieces.join('');
+    }
+
+    function runLocalFallback(banner = '') {
+      const res = runLocalOnce(stdinEl.value || '', performance.now());
+      const decoder = decodeExitAndSignals(res.exitCode, res.stderr, Boolean(res.timedOut));
+      const banners = [
+        renderDecoderBanner(decoder),
+        banner ? `<div class="rounded border border-amber-500/50 bg-amber-950/70 px-3 py-1.5 text-xs text-amber-200">${banner}</div>` : '',
+      ].filter(Boolean).join('');
+      renderProblems(parseCompilerDiagnostics(res.stderr));
+      setEngineBadge(res.engineLabel);
+      setExitBadge(res.exitCode);
+      renderOutput({ ...res, banner: banners, source: res.engineLabel });
+      runMetaEl.textContent = `${res.engineLabel} • ${res.ms} ms`;
+    }
+
+    function dismissGhost() {
+      state.ghostSuggestion = '';
+      state.ghostCursorPos = -1;
+      ghostHint.classList.add('hidden');
+      ghostHint.classList.remove('flex');
+      if (ghostLayer) updateEditorLayers();
+    }
+
+    function updateAssistStatus() {
+      const status = document.getElementById('status-ai');
+      status.innerHTML = state.ghostEnabled
+        ? '<span class="w-1.5 h-1.5 rounded-full bg-emerald-300"></span><span>C completion: Local</span>'
+        : '<span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span><span>C completion: Off</span>';
+    }
+
+    function workspaceSymbols() {
+      const symbols = new Set();
+      const declarationPattern = /\b(?:void|char|short|int|long|float|double|unsigned|signed|size_t|bool|FILE|struct\s+\w+)\s+\**\s*([A-Za-z_]\w*)\s*(?=[(;=,\[])/g;
+      for (const source of Object.values(state.files)) {
+        let match;
+        while ((match = declarationPattern.exec(source)) !== null) {
+          if (!C_KEYWORDS.has(match[1])) symbols.add(match[1]);
+        }
+      }
+      return [...symbols];
+    }
+
+    function triggerGhostAI() {
+      if (!state.ghostEnabled || codeInput.selectionStart !== codeInput.selectionEnd) {
+        dismissGhost();
+        return;
+      }
+      const cursor = codeInput.selectionStart;
+      const prefix = codeInput.value.slice(0, cursor);
+      const linePrefix = prefix.slice(prefix.lastIndexOf('\n') + 1);
+      let suggestion = '';
+      if (/^\s*#inc$/.test(linePrefix)) suggestion = 'lude <stdio.h>';
+      else if (/\bint\s+main\s*\(\s*void\s*\)\s*\{\s*$/.test(linePrefix)) suggestion = '\n    return 0;\n}';
+      else if (/\bprintf$/.test(linePrefix)) suggestion = '("")';
+      else if (/\bscanf$/.test(linePrefix)) suggestion = '("%d", &value)';
+      else {
+        const word = linePrefix.match(/[A-Za-z_]\w*$/);
+        if (word && word[0].length >= 2) {
+          const candidates = [
+            'printf', 'scanf', 'fprintf', 'sprintf', 'snprintf', 'puts', 'putchar',
+            'getchar', 'fgets', 'fopen', 'fclose', 'malloc', 'calloc', 'realloc',
+            'free', 'strlen', 'strcmp', 'strcpy', 'memcpy', 'sqrt', 'size_t',
+            'NULL', 'bool', ...C_KEYWORDS, ...C_TYPES, ...workspaceSymbols(),
+          ];
+          const completion = [...new Set(candidates)]
+            .find(candidate => candidate.startsWith(word[0]) && candidate !== word[0]);
+          if (completion) suggestion = completion.slice(word[0].length);
+        }
+      }
+      if (!suggestion) {
+        dismissGhost();
+        return;
+      }
+      state.ghostSuggestion = suggestion;
+      state.ghostCursorPos = cursor;
+      ghostHint.classList.remove('hidden');
+      ghostHint.classList.add('flex');
+      updateEditorLayers();
+    }
+
+    function createFileFromInput() {
+      const input = document.getElementById('new-file-input');
+      const name = input.value.trim();
+      if (!/^[A-Za-z0-9._-]+\.(?:c|h|txt|csv)$/i.test(name)) {
+        showToast('Use a filename ending in .c, .h, .txt, or .csv.', true);
+        input.focus();
+        return;
+      }
+      if (Object.keys(state.files).some(existingName => existingName.toLowerCase() === name.toLowerCase())) {
+        showToast(`${name} already exists.`, true);
+        input.focus();
+        return;
+      }
+      state.files[name] = '';
+      input.value = '';
+      document.getElementById('new-file-row').classList.add('hidden');
+      switchFile(name);
+      scheduleWorkspaceSave();
+      showToast(`Created ${name}`);
+    }
+
+    function setExitBadge(code) {
+      if (code === null || code === undefined) {
+        exitBadgeEl.classList.add('hidden');
+        return;
+      }
+      exitBadgeEl.classList.remove('hidden');
+      const ok = Number(code) === 0;
+      exitBadgeEl.textContent = `Exit ${code}`;
+      exitBadgeEl.className = `text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md border ${
+        ok
+          ? 'bg-emerald-950/80 border-emerald-500/60 text-emerald-300'
+          : 'bg-red-950/80 border-red-500/60 text-red-300'
+      }`;
+    }
+
+    function setEngineBadge(label) {
+      if (!label) {
+        engineBadgeEl.classList.add('hidden');
+        return;
+      }
+      engineBadgeEl.classList.remove('hidden');
+      engineBadgeEl.textContent = label;
+      const isFallback = label.includes('Fallback');
+      engineBadgeEl.className = `text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md border ${
+        isFallback
+          ? 'bg-amber-950/80 border-amber-500/60 text-amber-300'
+          : 'bg-sky-950/80 border-sky-500/60 text-sky-300'
+      }`;
+    }
+
+    function usesInteractiveInput(code) {
+      const stripped = code
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/[^\n]*/g, '')
+        .replace(/"(?:\\.|[^"\\])*"/g, '""');
+      return /\b(?:scanf|getchar|gets)\s*\(/.test(stripped) || /\bfgets\s*\([^,]+,\s*[^,]+,\s*stdin\s*\)/.test(stripped);
+    }
+
+    function stopInteractiveSession(msg = '') {
+      state.interactive.active = false;
+      interactivePrompt.classList.add('hidden');
+      if (msg) {
+        const note = document.createElement('div');
+        note.className = 'text-amber-300 text-[11px] pt-1 border-t border-vscode-border/50';
+        note.textContent = msg;
+        outputEl.appendChild(note);
+      }
+    }
+
+    // =========================================================
+    // 1B. PRE-RUN GUARDRAIL SCANNER & STUDENT SIGNAL DECODER
+    // =========================================================
+    function runGuardrailScanner(code) {
+      const findings = [];
+      const lines = code.split('\n');
+      const arraySizes = new Map();
+      const pointerVars = new Map();
+
+      // First pass: collect literal array sizes & pointer declarations
+      lines.forEach((rawLine, idx) => {
+        const lineNum = idx + 1;
+        const clean = rawLine.replace(/\/\/.*$/, '');
+
+        const arrRegex = /\b(?:const\s+)?(?:unsigned\s+|signed\s+)?(?:int|long|short|char|float|double|size_t)\s+([a-zA-Z_]\w*)\s*\[\s*(\d+)\s*\]/g;
+        let m;
+        while ((m = arrRegex.exec(clean)) !== null) {
+          arraySizes.set(m[1], parseInt(m[2], 10));
+        }
+
+        const ptrDecl = clean.match(/\b(?:const\s+)?(?:unsigned\s+|signed\s+)?(?:int|long|short|char|float|double|void|struct\s+\w+|\w+_t)\s*\*\s*([a-zA-Z_]\w*)\s*(?:=|;)/);
+        if (ptrDecl) {
+          const name = ptrDecl[1];
+          const initialized = /=\s*(?!NULL\b|0\b|nullptr\b)/.test(clean) && !/\b(?:malloc|calloc|realloc)\s*\(\s*0\s*\)/.test(clean);
+          pointerVars.set(name, { line: lineNum, initialized, freed: false });
+        }
+      });
+
+      // Second pass: check guardrails
+      lines.forEach((rawLine, idx) => {
+        const lineNum = idx + 1;
+        const clean = rawLine.replace(/\/\/.*$/, '');
+
+        // 1. Infinite loop patterns
+        if (/\bwhile\s*\(\s*(?:1|true)\s*\)/.test(clean) || /\bfor\s*\(\s*;\s*;\s*\)/.test(clean)) {
+          findings.push({
+            file: state.activeFile,
+            line: lineNum,
+            severity: 'warning',
+            message: 'Potential infinite loop detected. Ensure a break/return condition exists; browser fallback caps at 100,000 steps.',
+            tip: 'Add a loop counter or exit condition so the program terminates cleanly.'
+          });
+        }
+
+        // 2. Literal off-by-one array writes: arr[N] = ...
+        const writeRegex = /\b([a-zA-Z_]\w*)\s*\[\s*(\d+)\s*\]\s*(?:=|\+=|-=|\*=|\/=)/g;
+        let wm;
+        while ((wm = writeRegex.exec(clean)) !== null) {
+          const arrName = wm[1];
+          const indexVal = parseInt(wm[2], 10);
+          if (arraySizes.has(arrName) && indexVal >= arraySizes.get(arrName)) {
+            findings.push({
+              file: state.activeFile,
+              line: lineNum,
+              severity: 'error',
+              message: `Off-by-one array write: '${arrName}[${indexVal}]' is outside declared size ${arraySizes.get(arrName)} (valid: 0..${arraySizes.get(arrName) - 1}).`,
+              tip: `Change index to < ${arraySizes.get(arrName)} or increase '${arrName}' capacity.`
+            });
+          }
+        }
+
+        // 3. scanf missing '&' on scalar variables
+        const scanfMatch = clean.match(/\bscanf\s*\(\s*"([^"]*)"\s*,([^;]+)\)/);
+        if (scanfMatch) {
+          const fmt = scanfMatch[1];
+          const specs = (fmt.match(/%(?:\*|\d+|\.[0-9]+)?[diuoxXfFeEgGcs]/g) || []).filter(s => !s.includes('*') && !s.endsWith('s'));
+          const args = scanfMatch[2].split(',').map(s => s.trim()).filter(Boolean);
+          args.forEach((arg, i) => {
+            const spec = specs[i] || '';
+            if (spec && !arg.startsWith('&') && !/\b(?:malloc|calloc|fgets)\b/.test(arg) && /^[a-zA-Z_]\w*$/.test(arg)) {
+              findings.push({
+                file: state.activeFile,
+                line: lineNum,
+                severity: 'warning',
+                message: `scanf argument '${arg}' may be missing '&' for specifier '${spec}'.`,
+                tip: `Use '&${arg}' so scanf can write into the variable's address.`
+              });
+            }
+          });
+        }
+
+        // 4. Uninitialized or freed pointer dereference
+        pointerVars.forEach((info, ptrName) => {
+          if (/\bfree\s*\(/.test(clean) && new RegExp(`\\bfree\\s*\\(\\s*${ptrName}\\s*\\)`).test(clean)) {
+            info.freed = true;
+          }
+          const deref = new RegExp(`(?:\\*\\s*${ptrName}\\b|\\b${ptrName}\\s*->|\\b${ptrName}\\s*\\[)`).test(clean);
+          const assigned = new RegExp(`\\b${ptrName}\\s*=\\s*(?!==)`).test(clean);
+          if (deref && !assigned && (!info.initialized || info.freed)) {
+            findings.push({
+              file: state.activeFile,
+              line: lineNum,
+              severity: 'error',
+              message: info.freed
+                ? `Use-after-free risk on pointer '${ptrName}'.`
+                : `Potential uninitialized pointer dereference on '${ptrName}'.`,
+              tip: `Allocate with malloc/calloc or point '${ptrName}' to a valid variable before dereferencing.`
+            });
+          }
+        });
+      });
+
+      // Loop without obvious break/return/increment heuristic
+      const forMatch = code.match(/\bfor\s*\(([^)]*)\)/g);
+      if (forMatch) {
+        forMatch.forEach((hdr) => {
+          const parts = hdr.slice(hdr.indexOf('(') + 1, -1).split(';');
+          if (parts.length === 3 && !parts[2].trim() && !/\b(break|return|goto|exit)\b/.test(code)) {
+            findings.push({
+              file: state.activeFile,
+              line: 1,
+              severity: 'warning',
+              message: 'for-loop has an empty increment expression and no break/return statement.',
+              tip: 'Update the loop variable inside the loop body or add a break condition.'
+            });
+          }
+        });
+      }
+
+      return findings;
+    }
+
+    function decodeExitAndSignals(exitCode, stderr, timedOut) {
+      const text = stderr || '';
+      const hasASan = /AddressSanitizer/i.test(text);
+      const hasUBSan = /undefined behavior|runtime error:/i.test(text);
+
+      if (timedOut) {
+        return {
+          tone: 'amber',
+          title: 'Execution Timed Out (12s Client Guard)',
+          explanation: 'Your program took longer than 12 seconds—often caused by an infinite loop (while(1) / for(;;)) or waiting on unprovided input.',
+          tip: 'Check loop termination conditions, add a step counter, or switch to Batch Stdin for fixed test inputs.'
+        };
+      }
+      if (hasASan) {
+        return {
+          tone: 'red',
+          title: 'AddressSanitizer (ASan) Detected Memory Bug',
+          explanation: 'ASan caught an out-of-bounds read/write, heap buffer overflow, stack overflow, or use-after-free.',
+          tip: 'Inspect the first frame in the ASan trace and verify array indices and malloc/free lifetimes.'
+        };
+      }
+      if (hasUBSan) {
+        return {
+          tone: 'amber',
+          title: 'UndefinedBehaviorSanitizer (UBSan) Warning/Error',
+          explanation: 'C triggered undefined behavior (such as signed integer overflow, shift overflow, or misaligned access).',
+          tip: 'Use wider types (e.g., long long), validate divisors, and check pointer alignment.'
+        };
+      }
+
+      const code = Number(exitCode);
+      if (code === 139 || /SIGSEGV|Segmentation fault/i.test(text)) {
+        return {
+          tone: 'red',
+          title: 'Exit 139 (SIGSEGV — Segmentation Fault)',
+          explanation: 'Your program accessed invalid memory: NULL/uninitialized pointer dereference, out-of-bounds array write, or stack overflow.',
+          tip: 'Check array bounds (0..N-1), verify malloc() != NULL, and pass &var to scanf().'
+        };
+      }
+      if (code === 134 || /SIGABRT|Aborted|double free/i.test(text)) {
+        return {
+          tone: 'red',
+          title: 'Exit 134 (SIGABRT — Abort / Heap Corruption)',
+          explanation: 'The C runtime aborted execution—commonly from a failed assert(), double free(), or corrupted heap metadata.',
+          tip: 'Ensure each heap block is freed once and avoid writing past allocated buffer sizes.'
+        };
+      }
+      if (code === 136 || /SIGFPE|Floating point exception/i.test(text)) {
+        return {
+          tone: 'red',
+          title: 'Exit 136 (SIGFPE — Arithmetic / Divide-by-Zero)',
+          explanation: 'Integer division or modulo by zero (or arithmetic overflow) occurred.',
+          tip: 'Guard denominators with if (denom != 0) before performing / or %.'
+        };
+      }
+      if (code === 137 || /SIGKILL/i.test(text)) {
+        return {
+          tone: 'amber',
+          title: 'Exit 137 (SIGKILL — Killed by Limit)',
+          explanation: 'The sandbox terminated the process—typically due to memory or runtime limits.',
+          tip: 'Reduce large static/heap allocations and verify loops terminate.'
+        };
+      }
+      if (code !== 0 && !Number.isNaN(code)) {
+        return {
+          tone: 'amber',
+          title: `Non-Zero Exit Code (${code})`,
+          explanation: 'Compilation failed or main() returned a non-zero error status.',
+          tip: 'Check the Problems tab and compiler stderr above for the exact line number.'
+        };
+      }
+      return null;
+    }
+
+    function renderDecoderBanner(info) {
+      if (!info) return '';
+      const cls = info.tone === 'red'
+        ? 'bg-red-950/75 border-red-500/60 text-red-100'
+        : 'bg-amber-950/75 border-amber-500/60 text-amber-100';
+      return `
+        <div class="p-2.5 rounded-md border ${cls} font-sans text-xs space-y-1">
+          <div class="font-semibold">${escapeHtml(info.title)}</div>
+          <div class="opacity-95">${escapeHtml(info.explanation)}</div>
+          <div class="text-[11px] opacity-90"><strong>Fix tip:</strong> ${escapeHtml(info.tip)}</div>
+        </div>
+      `;
+    }
+    async function executeCompilerOnce(stdinData) {
+      const compiler = compilerSelect.value;
+      const t0 = performance.now();
+
+      if (compiler === 'local') {
+        return runLocalOnce(stdinData, t0);
+      }
+
+      if (state.abortController) state.abortController.abort();
+      state.abortController = new AbortController();
+      state.timedOut = false;
+      cancelRunBtn.classList.remove('hidden');
+
+      clearTimeout(state.runTimerId);
+      state.runTimerId = setTimeout(() => {
+        state.timedOut = true;
+        if (state.abortController) state.abortController.abort();
+      }, 12000);
+
+      const primaryCode = state.files['main.c'] ?? '';
+      const extraCodes = Object.entries(state.files)
+        .filter(([name]) => name !== 'main.c')
+        .map(([file, code]) => ({ file, code }));
+
+      const options = buildCompilerOptions();
+      const payload = {
+        compiler,
+        code: primaryCode,
+        codes: extraCodes,
+        stdin: stdinData || '',
+        'compiler-option-raw': options.split(/\s+/).filter(Boolean).join('\n'),
+        save: false,
+      };
+
+      try {
+        const supabaseConfig = window.CSTUDIO_SUPABASE_CONFIG;
+        if (!supabaseConfig || !supabaseConfig.url || !supabaseConfig.publishableKey) {
+          throw new Error('Supabase compile proxy configuration is missing.');
+        }
+        const proxyUrl = `${supabaseConfig.url.replace(/\/+$/, '')}/functions/v1/compile`;
+        const res = await fetch(proxyUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: supabaseConfig.publishableKey,
+          },
+          body: JSON.stringify(payload),
+          signal: state.abortController.signal,
+        });
+        const data = await res.json();
+        const ms = (performance.now() - t0).toFixed(0);
+        if (!res.ok) {
+          const message = typeof data.error === 'string' ? data.error : `Compile proxy returned HTTP ${res.status}.`;
+          const retryAfter = res.headers.get('retry-after');
+          return {
+            ok: true,
+            stdout: '',
+            stderr: message,
+            exitCode: res.status,
+            ms,
+            engineLabel: 'Supabase Compile Proxy',
+            compileError: true,
+            banner: res.status === 429
+              ? `<div class="rounded border border-amber-500/50 bg-amber-950/70 px-3 py-1.5 text-xs text-amber-200">Rate limit reached.${retryAfter ? ` Try again in ${escapeHtml(retryAfter)} seconds.` : ''}</div>`
+              : '',
+          };
+        }
+        const stdout = data.program_output || '';
+        const compilerError = data.compiler_error || '';
+        const stderr = [compilerError, data.program_error].filter(Boolean).join('\n');
+        const exitCode = data.status !== undefined ? Number(data.status) : (data.compiler_error ? 1 : 0);
+        const engineLabel = compiler.startsWith('clang-') ? 'Clang (Supabase Proxy)' : 'GCC (Supabase Proxy)';
+        return { ok: true, stdout, stderr, exitCode, ms, engineLabel, compileError: /\berror:/i.test(compilerError) };
+      } catch (err) {
+        if (err.name === 'AbortError') {
+          if (state.timedOut) {
+            return {
+              ok: true,
+              stdout: '',
+              stderr: 'Execution aborted after 12s timeout.',
+              exitCode: 124,
+              ms: (performance.now() - t0).toFixed(0),
+              engineLabel: compiler.startsWith('clang-') ? 'Clang (Supabase Proxy)' : 'GCC (Supabase Proxy)',
+              compileError: false,
+              timedOut: true,
+            };
+          }
+          return { aborted: true };
+        }
+        const fallback = runLocalOnce(stdinData, t0);
+        fallback.banner = `<strong>Supabase compile proxy unavailable</strong> (${escapeHtml(err.message)}). Executed via <strong>Fallback (JS)</strong>.`;
+        return fallback;
+      } finally {
+        clearTimeout(state.runTimerId);
+        state.runTimerId = null;
+        cancelRunBtn.classList.add('hidden');
+        state.abortController = null;
+      }
+    }
+
+    function runLocalOnce(stdinData, t0) {
+      const rawCode = state.files['main.c'] || codeInput.value;
+      const stdinTokens = (stdinData || '').trim() ? (stdinData || '').trim().split(/\s+/) : [];
+      let stdinIdx = 0;
+
+      let code = rawCode
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/[^\n]*/g, '')
+        .replace(/^\s*#[^\n]*/gm, '');
+
+      const mainMatch = /\b(?:int|void)\s+main\s*\([^)]*\)\s*\{/.exec(code);
+      if (!mainMatch) {
+        return {
+          ok: true,
+          stdout: '',
+          stderr: 'error: undefined reference to main',
+          exitCode: 1,
+          ms: (performance.now() - t0).toFixed(1),
+          engineLabel: 'Fallback (JS)',
+          compileError: true,
+        };
+      }
+
+      let start = mainMatch.index + mainMatch[0].length;
+      let depth = 1, i = start;
+      while (i < code.length && depth > 0) {
+        if (code[i] === '{') depth++;
+        else if (code[i] === '}') depth--;
+        i++;
+      }
+      let body = code.slice(start, i - 1);
+
+      body = body
+        .replace(/\b(?:int|float|double|long|short|char)\s+([a-zA-Z_]\w*)\s*\[\s*\d*\s*\]\s*=\s*\{([^}]*)\}\s*;/g, 'let $1 = [$2];')
+        .replace(/\b(?:int|float|double|long|short|char)\s+([^;{}()]+);/g, (_, vars) => {
+          const parts = vars.split(',').map(v => {
+            const t = v.trim();
+            return t.includes('=') ? t : `${t} = 0`;
+          });
+          return `let ${parts.join(', ')};`;
+        })
+        .replace(/\bfor\s*\(\s*(?:int|float|double|long|short|char)\s+/g, 'for (let ')
+        .replace(/\bscanf\s*\(\s*"[^"]*"\s*,\s*([^)]+)\)\s*;/g, (_, args) =>
+          args.split(',').map(a => `${a.trim().replace(/^&/, '')} = __scanf();`).join(' ')
+        )
+        .replace(/\bprintf\s*\(/g, '__printf(')
+        .replace(/\bfprintf\s*\(\s*stderr\s*,/g, '__fprintf(')
+        .replace(/\bfflush\s*\([^)]*\)\s*;/g, '');
+
+      // Inject 100,000-step loop/statement guard for fallback JS runner
+      body = `let __steps = 0; const __guard = () => { if (++__steps > 100000) throw new Error('__LOOP_CAP__'); };\n` +
+        body.replace(/\b(for\s*\([^)]*\)\s*\{|while\s*\([^)]*\)\s*\{|do\s*\{)/g, '$1 __guard();');
+
+      let stdout = '';
+      let stderr = '';
+      const fmtOut = (fmt, args) => {
+        let idx = 0;
+        return String(fmt)
+          .replace(/\\n/g, '\n')
+          .replace(/\\t/g, '\t')
+          .replace(/%(\.\d+)?([dfscl])/g, (m, prec, spec) => {
+            const v = args[idx++];
+            if (v === undefined) return m;
+            if (spec === 'f') return Number(v).toFixed(prec ? parseInt(prec.slice(1), 10) : 6);
+            if (spec === 'd') return String(Math.trunc(Number(v)));
+            return String(v);
+          });
+      };
+
+      try {
+        const fn = new Function('__printf', '__fprintf', '__scanf', body);
+        const exitCode = fn(
+          (f, ...a) => { stdout += fmtOut(f, a); },
+          (f, ...a) => { stderr += fmtOut(f, a); },
+          () => {
+            const tok = stdinTokens[stdinIdx++];
+            if (tok === undefined) return 0;
+            const n = Number(tok);
+            return Number.isNaN(n) ? tok : n;
+          }
+        ) ?? 0;
+        return {
+          ok: true,
+          stdout,
+          stderr,
+          exitCode,
+          ms: (performance.now() - t0).toFixed(1),
+          engineLabel: 'Fallback (JS)',
+          compileError: false,
+        };
+      } catch (err) {
+        if (err && err.message === '__LOOP_CAP__') {
+          return {
+            ok: true,
+            stdout,
+            stderr: 'Fallback JS runner halted after 100,000 loop steps to prevent browser freeze.',
+            exitCode: 124,
+            ms: (performance.now() - t0).toFixed(1),
+            engineLabel: 'Fallback (JS)',
+            compileError: false,
+            timedOut: true,
+          };
+        }
+        return {
+          ok: true,
+          stdout,
+          stderr: `Local fallback cannot run this C construct (pointers/malloc/structs require GCC/Clang).\n${err.message}`,
+          exitCode: 1,
+          ms: (performance.now() - t0).toFixed(1),
+          engineLabel: 'Fallback (JS)',
+          compileError: true,
+        };
+      }
+    }
+
+    function renderInteractiveTranscript(res, showPrompt) {
+      const blocks = [];
+      blocks.push(`<div class="text-[10px] uppercase tracking-wider text-emerald-400">Interactive Terminal Mode • Step ${state.interactive.stepCount}</div>`);
+      const decoder = decodeExitAndSignals(res.exitCode, res.stderr, Boolean(res.timedOut));
+      if (decoder) blocks.push(renderDecoderBanner(decoder));
+      if (res.banner) {
+        blocks.push(`<div class="px-3 py-1.5 rounded bg-amber-950/70 border border-amber-500/50 text-amber-200 text-xs font-sans">${res.banner}</div>`);
+      }
+      if (state.interactive.buffer) {
+        blocks.push(`<div class="text-[11px] text-vscode-muted">Inputs sent: <span class="text-amber-300">${escapeHtml(state.interactive.buffer.trim().replace(/\n/g, ' ↵ '))}</span></div>`);
+      }
+      if (res.stdout) {
+        blocks.push(`<pre class="whitespace-pre-wrap text-vscode-text">${escapeHtml(res.stdout)}</pre>`);
+      }
+      if (res.stderr) {
+        blocks.push(`<pre class="whitespace-pre-wrap text-red-300/95">${escapeHtml(res.stderr)}</pre>`);
+      }
+      if (!showPrompt) {
+        const cls = Number(res.exitCode) === 0 ? 'text-emerald-400' : 'text-red-400';
+        blocks.push(`<div class="${cls} text-[11px] pt-1 border-t border-vscode-border/50">[Program exited with code ${escapeHtml(String(res.exitCode))}] • ${escapeHtml(res.engineLabel)} • ${res.ms} ms</div>`);
+      }
+      outputEl.innerHTML = blocks.join('');
+      interactivePrompt.classList.toggle('hidden', !showPrompt);
+      if (showPrompt) interactiveInput.focus();
+    }
+
+    async function sendInteractiveLine() {
+      if (!state.interactive.active) return;
+      const line = interactiveInput.value;
+      interactiveInput.value = '';
+      state.interactive.buffer += line + '\n';
+      state.interactive.stepCount += 1;
+
+      runMetaEl.textContent = 'Running next step...';
+      const res = await executeCompilerOnce(state.interactive.buffer);
+      if (!res || res.aborted) {
+        stopInteractiveSession('Execution stopped by user.');
+        return;
+      }
+
+      setEngineBadge(res.engineLabel);
+      setExitBadge(res.exitCode);
+      renderProblems(parseCompilerDiagnostics(res.stderr));
+
+      const stillWaiting = !res.compileError && res.exitCode === 0 && line.trim() !== '0' && state.interactive.stepCount < 25;
+      if (stillWaiting && usesInteractiveInput(state.files['main.c'] || '')) {
+        renderInteractiveTranscript(res, true);
+        runMetaEl.textContent = `Waiting for input • ${res.engineLabel}`;
+      } else {
+        state.interactive.active = false;
+        renderInteractiveTranscript(res, false);
+        runMetaEl.textContent = `Done • ${res.ms} ms`;
+      }
+    }
+
+    async function runCode() {
+      state.files[state.activeFile] = codeInput.value;
+      saveWorkspace();
+      stopInteractiveSession();
+
+      if (compilerSelect.value !== 'local' && !state.remoteCompileConsent) {
+        remoteConsentDialog.showModal();
+        return;
+      }
+
+      // Pre-Run Guardrail Scanner
+      const findings = runGuardrailScanner(state.files[state.activeFile] || '');
+      if (findings.length > 0 && !state.guardrailBypassOnce) {
+        renderProblems(findings);
+        guardrailSummary.textContent = `Guardrail Scanner found ${findings.length} potential issue(s) before compiling.`;
+        guardrailBanner.classList.remove('hidden');
+        showPanel('problems');
+        return;
+      }
+      state.guardrailBypassOnce = false;
+      guardrailBanner.classList.add('hidden');
+      showPanel('output');
+
+      const hasBatchStdin = stdinEl.value.trim().length > 0;
+      const wantsInteractive = compilerSelect.value !== 'local' && interactiveToggle.checked && !hasBatchStdin && usesInteractiveInput(state.files['main.c'] || '');
+
+      runBtn.disabled = true;
+      runBtnLabel.textContent = 'Running...';
+      runMetaEl.textContent = `Compiling with ${compilerSelect.value}...`;
+      setExitBadge(null);
+      outputEl.innerHTML = `<div class="text-sky-400 text-xs animate-pulse">Sending workspace (${Object.keys(state.files).length} files) to ${escapeHtml(compilerSelect.value)} (12s guard)...</div>`;
+
+      try {
+        if (wantsInteractive) {
+          state.interactive = { active: true, buffer: '', stepCount: 0, lastOutput: '', lastStderr: '' };
+          const res = await executeCompilerOnce('');
+          if (!res || res.aborted) {
+            stopInteractiveSession('Execution cancelled by user.');
+            return;
+          }
+          setEngineBadge(res.engineLabel);
+          setExitBadge(res.exitCode);
+          renderProblems(parseCompilerDiagnostics(res.stderr));
+
+          if (res.compileError || res.exitCode !== 0) {
+            state.interactive.active = false;
+            renderInteractiveTranscript(res, false);
+            runMetaEl.textContent = `Exited (${res.exitCode})`;
+          } else {
+            renderInteractiveTranscript(res, true);
+            runMetaEl.textContent = `Interactive • Waiting for input`;
+          }
+        } else {
+          const res = await executeCompilerOnce(stdinEl.value || '');
+          if (!res || res.aborted) {
+            outputEl.innerHTML = `<div class="text-amber-300 text-xs">Execution cancelled by user.</div>`;
+            runMetaEl.textContent = 'Cancelled';
+            return;
+          }
+          setEngineBadge(res.engineLabel);
+          setExitBadge(res.exitCode);
+          renderProblems(parseCompilerDiagnostics(res.stderr));
+          const decoder = decodeExitAndSignals(res.exitCode, res.stderr, Boolean(res.timedOut));
+          const combinedBanner = [
+            renderDecoderBanner(decoder),
+            res.banner ? `<div class="px-3 py-1.5 rounded bg-amber-950/70 border border-amber-500/50 text-amber-200 text-xs font-sans">${res.banner}</div>` : '',
+            hasBatchStdin ? `<div class="px-3 py-1.5 rounded bg-sky-950/60 border border-sky-500/40 text-sky-200 text-xs font-sans">Batch stdin detected — ran in <strong>Batch Mode</strong>.</div>` : ''
+          ].filter(Boolean).join('');
+
+          renderOutput({
+            stdout: res.stdout,
+            stderr: res.stderr,
+            banner: combinedBanner,
+            exitCode: res.exitCode,
+            ms: res.ms,
+            source: res.engineLabel,
+          });
+          runMetaEl.textContent = `${res.engineLabel} • ${res.ms} ms`;
+        }
+      } catch (err) {
+        state.interactive.active = false;
+        interactivePrompt.classList.add('hidden');
+        outputEl.innerHTML = `<div class="text-red-300 text-xs">Run failed: ${escapeHtml(err.message || String(err))}</div>`;
+        runMetaEl.textContent = 'Run failed';
+        showToast('The program could not be run. See Output for details.', true);
+      } finally {
+        runBtn.disabled = false;
+        runBtnLabel.textContent = 'Run';
+      }
+    }
+
+    function selectedLesson() {
+      return LESSONS.find(lesson => lesson.id === document.getElementById('lesson-select').value) || LESSONS[0];
+    }
+
+    function renderLesson() {
+      const lesson = selectedLesson();
+      document.getElementById('lesson-description').textContent = lesson.description;
+      const cases = document.getElementById('lesson-test-cases');
+      cases.replaceChildren();
+      lesson.tests.forEach(test => {
+        const row = document.createElement('div');
+        row.className = 'rounded bg-vscode-bg px-2.5 py-2 text-xs';
+        row.textContent = `${test.label} · stdin: ${test.stdin || '(empty)'} · expected stdout: ${JSON.stringify(test.expected)}`;
+        cases.appendChild(row);
+      });
+      document.getElementById('lesson-progress').textContent = state.completedLessons.includes(lesson.id)
+        ? 'Completed in this workspace'
+        : 'Not completed yet';
+      document.getElementById('lesson-test-results').replaceChildren();
+    }
+
+    function loadLessonStarter() {
+      const lesson = selectedLesson();
+      state.files['main.c'] = lesson.starter;
+      state.activeFile = 'main.c';
+      stdinEl.value = lesson.tests[0].stdin;
+      codeInput.value = lesson.starter;
+      codeInput.setSelectionRange(0, 0);
+      dismissGhost();
+      renderFilesAndTabs();
+      updateEditorLayers();
+      scheduleWorkspaceSave();
+      document.getElementById('lesson-test-results').textContent = 'Starter loaded into main.c.';
+      document.getElementById('lesson-dialog').close();
+      codeInput.focus();
+    }
+
+    async function runLessonTests() {
+      if (compilerSelect.value !== 'local' && !state.remoteCompileConsent) {
+        state.pendingRemoteAction = runLessonTests;
+        remoteConsentDialog.showModal();
+        return;
+      }
+
+      const lesson = selectedLesson();
+      const button = document.getElementById('lesson-check-btn');
+      const results = document.getElementById('lesson-test-results');
+      const progress = document.getElementById('lesson-progress');
+      button.disabled = true;
+      results.replaceChildren();
+      state.files[state.activeFile] = codeInput.value;
+      saveWorkspace();
+
+      let allPassed = true;
+      try {
+        for (const testCase of lesson.tests) {
+          progress.textContent = `Running: ${testCase.label}`;
+          const result = await executeCompilerOnce(testCase.stdin);
+          const passed = Boolean(result && !result.aborted && !result.compileError
+            && Number(result.exitCode) === 0 && result.stdout === testCase.expected);
+          allPassed = allPassed && passed;
+          const row = document.createElement('div');
+          row.className = `rounded border px-2.5 py-2 text-xs ${passed
+            ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200'
+            : 'border-rose-500/50 bg-rose-950/40 text-rose-200'}`;
+          row.textContent = `${passed ? 'PASS' : 'FAIL'} · ${testCase.label}${passed ? '' : ` · exit ${result ? result.exitCode : 'unavailable'} · actual stdout: ${JSON.stringify(result ? result.stdout : '')}`}`;
+          results.appendChild(row);
+          if (!result || result.aborted) {
+            allPassed = false;
+            break;
+          }
+        }
+
+        if (allPassed) {
+          if (!state.completedLessons.includes(lesson.id)) state.completedLessons.push(lesson.id);
+          progress.textContent = 'All tests passed — lesson completed!';
+          saveWorkspace();
+          showToast('All lesson tests passed.');
+        } else {
+          progress.textContent = 'Some tests failed. Update your code and try again.';
+        }
+      } catch (error) {
+        console.error('Lesson test run failed.', error);
+        progress.textContent = `Test run failed: ${error.message || String(error)}`;
+        showToast('Lesson tests could not finish. See the lesson panel.', true);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    function currentWorkspaceSnapshot() {
+      state.files[state.activeFile] = codeInput.value;
+      return {
+        files: Object.fromEntries(Object.entries(state.files)),
+        activeFile: state.activeFile,
+        stdin: stdinEl.value,
+        compiler: compilerSelect.value,
+        standard: stdSelect.value,
+        extraFlags: extraFlagsInput.value,
+        linkMath: flagLmCheckbox.checked,
+        interactive: interactiveToggle.checked,
+        ghostEnabled: state.ghostEnabled,
+        completedLessons: state.completedLessons,
+      };
+    }
+
+    function workspaceEnvelope() {
+      return {
+        format: 'cstudio-workspace',
+        version: 1,
+        workspace: normalizeWorkspace(currentWorkspaceSnapshot()),
+      };
+    }
+
+    function downloadWorkspace() {
+      const data = JSON.stringify(workspaceEnvelope(), null, 2);
+      const url = URL.createObjectURL(new Blob([data], { type: 'application/json;charset=utf-8' }));
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'cstudio-workspace.json';
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+      showToast('Workspace exported as JSON.');
+    }
+
+    async function importWorkspaceFile(file) {
+      if (!file) return;
+      if (file.size > 2000000) throw new Error('Workspace file exceeds the 2 MB import limit.');
+      const parsed = JSON.parse(await file.text());
+      if (parsed && parsed.format === 'cstudio-workspace' && parsed.version !== 1) {
+        throw new Error(`Unsupported workspace version: ${parsed.version}`);
+      }
+      const workspace = normalizeWorkspace(parsed);
+      applyWorkspace(workspace);
+      showToast('Workspace imported.');
+    }
+
+    function encodeWorkspaceToken(data) {
+      const bytes = new TextEncoder().encode(JSON.stringify(data));
+      let binary = '';
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    }
+
+    function decodeWorkspaceToken(token) {
+      if (!/^[A-Za-z0-9_-]+$/.test(token)) throw new Error('The shared workspace link is malformed.');
+      const base64 = token.replace(/-/g, '+').replace(/_/g, '/');
+      const binary = atob(base64 + '='.repeat((4 - base64.length % 4) % 4));
+      const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+      return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    }
+
+    function createWorkspaceShareLink() {
+      if (!/^https?:$/.test(window.location.protocol)) {
+        throw new Error('Share links require CStudio to be served over HTTP or HTTPS. Use Export for a local file copy.');
+      }
+      const token = encodeWorkspaceToken(workspaceEnvelope());
+      if (token.length > MAX_SHARE_TOKEN_LENGTH) {
+        showToast('Workspace is too large for a share link. Export the JSON file instead.', true);
+        return;
+      }
+      const link = `${window.location.origin}${window.location.pathname}${window.location.search}#workspace=${token}`;
+      document.getElementById('share-url-input').value = link;
+      document.getElementById('share-dialog').showModal();
+      document.getElementById('share-url-input').select();
+    }
+
+    function clearWorkspaceShareFragment() {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
+
+    function offerSharedWorkspace() {
+      const match = window.location.hash.match(/^#workspace=([A-Za-z0-9_-]+)$/);
+      if (!match) return;
+      try {
+        if (match[1].length > MAX_SHARE_TOKEN_LENGTH) throw new Error('The shared workspace link exceeds the size limit.');
+        const data = decodeWorkspaceToken(match[1]);
+        if (data && data.format === 'cstudio-workspace' && data.version !== 1) {
+          throw new Error(`Unsupported shared workspace version: ${data.version}`);
+        }
+        state.pendingSharedWorkspace = normalizeWorkspace(data);
+        document.getElementById('shared-workspace-dialog').showModal();
+      } catch (error) {
+        console.error('Could not read the shared workspace link.', error);
+        showToast(error.message || 'Shared workspace link is invalid.', true);
+      }
+    }
+
+    // =========================================================
+    // 7. FORMAT, PANELS & RESIZER
+    // =========================================================
+    function formatCCode() {
+      const lines = codeInput.value.split('\n');
+      let indent = 0;
+      let inBlockComment = false;
+      let quote = '';
+      let directiveContinuation = false;
+      const out = lines.map(raw => {
+        const line = raw.trim();
+        if (!line) return '';
+        if (line.startsWith('#') || directiveContinuation) {
+          directiveContinuation = line.endsWith('\\');
+          return line;
+        }
+
+        const leadingClosers = (line.match(/^}+/) || [''])[0].length;
+        const isCaseLabel = /^(?:case\b.*|default)\s*:/.test(line);
+        const formatted = '    '.repeat(Math.max(0, indent - leadingClosers - (isCaseLabel ? 1 : 0))) + line;
+        let escaped = false;
+        let lineComment = false;
+        for (let index = 0; index < line.length; index++) {
+          const char = line[index];
+          const next = line[index + 1];
+          if (lineComment) break;
+          if (inBlockComment) {
+            if (char === '*' && next === '/') {
+              inBlockComment = false;
+              index++;
+            }
+            continue;
+          }
+          if (quote) {
+            if (escaped) escaped = false;
+            else if (char === '\\') escaped = true;
+            else if (char === quote) quote = '';
+            continue;
+          }
+          if (char === '/' && next === '/') {
+            lineComment = true;
+            break;
+          }
+          if (char === '/' && next === '*') {
+            inBlockComment = true;
+            index++;
+            continue;
+          }
+          if (char === '"' || char === "'") {
+            quote = char;
+            continue;
+          }
+          if (char === '{') indent++;
+          else if (char === '}') indent = Math.max(0, indent - 1);
+        }
+        if (quote && !line.endsWith('\\')) quote = '';
+        return formatted;
+      });
+      codeInput.value = out.join('\n');
+      state.files[state.activeFile] = codeInput.value;
+      updateEditorLayers();
+      scheduleWorkspaceSave();
+      showToast('Formatted structural indentation; expressions were not reflowed.');
+    }
+
+    function showPanel(name) {
+      state.activePanel = name;
+      document.querySelectorAll('.panel-tab').forEach(btn => {
+        const active = btn.dataset.panel === name;
+        btn.className = `panel-tab px-3 py-1.5 text-xs font-medium border-b-2 cursor-pointer flex items-center gap-1.5 ${
+          active ? 'border-vscode-accent text-white' : 'border-transparent text-vscode-muted hover:text-white'
+        }`;
+      });
+      document.getElementById('panel-output').classList.toggle('hidden', name !== 'output');
+      document.getElementById('panel-stdin').classList.toggle('hidden', name !== 'stdin');
+      document.getElementById('panel-problems').classList.toggle('hidden', name !== 'problems');
+    }
+
+    document.querySelectorAll('.panel-tab').forEach(btn => {
+      btn.addEventListener('click', () => showPanel(btn.dataset.panel));
+    });
+
+    const resizer = document.getElementById('panel-resizer');
+    const bottomPanel = document.getElementById('bottom-panel');
+    let isResizing = false;
+    resizer.addEventListener('mousedown', () => { isResizing = true; resizer.classList.add('dragging'); });
+    window.addEventListener('mousemove', (e) => {
+      if (!isResizing) return;
+      const newH = window.innerHeight - e.clientY - 24;
+      bottomPanel.style.height = `${Math.max(100, Math.min(window.innerHeight * 0.68, newH))}px`;
+    });
+    window.addEventListener('mouseup', () => { isResizing = false; resizer.classList.remove('dragging'); });
+
+    // =========================================================
+    // 8. EVENTS (Keyboard, Toolbar, Examples)
+    // =========================================================
+    const PAIRS = { '(': ')', '{': '}', '[': ']', '"': '"', "'": "'" };
+
+    codeInput.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        runCode();
+        return;
+      }
+      if (e.key === 'Escape' && state.ghostSuggestion) {
+        e.preventDefault();
+        dismissGhost();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.code === 'Space') {
+        e.preventDefault();
+        triggerGhostAI();
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        if (state.ghostEnabled && state.ghostSuggestion && codeInput.selectionStart === state.ghostCursorPos) {
+          const pos = codeInput.selectionStart;
+          const sug = state.ghostSuggestion;
+          codeInput.value = codeInput.value.slice(0, pos) + sug + codeInput.value.slice(pos);
+          codeInput.selectionStart = codeInput.selectionEnd = pos + sug.length;
+          dismissGhost();
+        } else {
+          const pos = codeInput.selectionStart;
+          codeInput.value = codeInput.value.slice(0, pos) + '    ' + codeInput.value.slice(codeInput.selectionEnd);
+          codeInput.selectionStart = codeInput.selectionEnd = pos + 4;
+        }
+        state.files[state.activeFile] = codeInput.value;
+        updateEditorLayers();
+        scheduleWorkspaceSave();
+        return;
+      }
+      if (PAIRS[e.key] && codeInput.selectionStart === codeInput.selectionEnd) {
+        const pos = codeInput.selectionStart;
+        e.preventDefault();
+        codeInput.value = codeInput.value.slice(0, pos) + e.key + PAIRS[e.key] + codeInput.value.slice(pos);
+        codeInput.selectionStart = codeInput.selectionEnd = pos + 1;
+        state.files[state.activeFile] = codeInput.value;
+        updateEditorLayers();
+        scheduleWorkspaceSave();
+      }
+    });
+
+    codeInput.addEventListener('input', () => {
+      state.files[state.activeFile] = codeInput.value;
+      updateEditorLayers();
+      triggerGhostAI();
+      scheduleWorkspaceSave();
+    });
+    codeInput.addEventListener('scroll', syncScroll);
+    codeInput.addEventListener('click', () => { dismissGhost(); updateEditorLayers(); });
+    codeInput.addEventListener('keyup', updateEditorLayers);
+    codeInput.addEventListener('select', updateEditorLayers);
+
+    runBtn.addEventListener('click', runCode);
+    cancelRunBtn.addEventListener('click', () => {
+      if (state.abortController) {
+        state.abortController.abort();
+        showToast('Cancelling run...');
+      }
+    });
+    guardrailFixBtn.addEventListener('click', () => {
+      guardrailBanner.classList.add('hidden');
+      showPanel('problems');
+      codeInput.focus();
+    });
+    guardrailRunAnywayBtn.addEventListener('click', () => {
+      guardrailBanner.classList.add('hidden');
+      state.guardrailBypassOnce = true;
+      runCode();
+    });
+    document.getElementById('remote-consent-cancel').addEventListener('click', () => {
+      state.pendingRemoteAction = null;
+      remoteConsentDialog.close();
+    });
+    remoteConsentDialog.addEventListener('cancel', () => {
+      state.pendingRemoteAction = null;
+    });
+    document.getElementById('remote-consent-continue').addEventListener('click', () => {
+      state.remoteCompileConsent = true;
+      remoteConsentDialog.close();
+      const pendingAction = state.pendingRemoteAction;
+      state.pendingRemoteAction = null;
+      if (pendingAction) pendingAction();
+      else runCode();
+    });
+    remoteConsentDialog.addEventListener('click', event => {
+      if (event.target === remoteConsentDialog) {
+        state.pendingRemoteAction = null;
+        remoteConsentDialog.close();
+      }
+    });
+    interactiveSendBtn.addEventListener('click', sendInteractiveLine);
+    interactiveInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        sendInteractiveLine();
+      }
+    });
+    document.getElementById('stop-clear-btn').addEventListener('click', () => {
+      if (state.abortController) {
+        state.abortController.abort();
+      }
+      if (state.interactive.active) {
+        stopInteractiveSession('Interactive session stopped by user.');
+        runMetaEl.textContent = 'Stopped';
+        return;
+      }
+      outputEl.innerHTML = `<div class="text-vscode-muted text-xs">Output cleared.</div>`;
+      runMetaEl.textContent = 'Ready';
+      setExitBadge(null);
+    });
+    document.getElementById('format-btn').addEventListener('click', formatCCode);
+    document.getElementById('ai-toggle').addEventListener('change', (e) => {
+      state.ghostEnabled = e.target.checked;
+      if (!state.ghostEnabled) dismissGhost();
+      updateAssistStatus();
+      scheduleWorkspaceSave();
+    });
+    compilerSelect.addEventListener('change', () => {
+      const label = compilerSelect.options[compilerSelect.selectedIndex].text;
+      statusBackend.textContent = `Backend: ${label}`;
+      scheduleWorkspaceSave();
+    });
+    stdSelect.addEventListener('change', () => {
+      const m = stdSelect.value.match(/std=(c\d+)/);
+      statusLang.textContent = m ? m[1].toUpperCase() : 'C';
+      scheduleWorkspaceSave();
+    });
+    [stdinEl, extraFlagsInput].forEach(input => input.addEventListener('input', scheduleWorkspaceSave));
+    [flagLmCheckbox, interactiveToggle].forEach(input => input.addEventListener('change', scheduleWorkspaceSave));
+    document.getElementById('download-btn').addEventListener('click', () => {
+      const blob = new Blob([codeInput.value], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = state.activeFile;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+      showToast(`Downloaded ${state.activeFile}`);
+    });
+    document.getElementById('toggle-sidebar-btn').addEventListener('click', () => {
+      document.getElementById('sidebar').classList.toggle('hidden');
+    });
+    document.getElementById('new-file-btn').addEventListener('click', () => {
+      const row = document.getElementById('new-file-row');
+      row.classList.toggle('hidden');
+      if (!row.classList.contains('hidden')) document.getElementById('new-file-input').focus();
+    });
+    document.getElementById('new-file-input').addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        createFileFromInput();
+      } else if (event.key === 'Escape') {
+        document.getElementById('new-file-row').classList.add('hidden');
+        event.currentTarget.value = '';
+      }
+    });
+
+    LESSONS.forEach(lesson => {
+      const option = document.createElement('option');
+      option.value = lesson.id;
+      option.textContent = lesson.title;
+      document.getElementById('lesson-select').appendChild(option);
+    });
+    document.getElementById('lessons-btn').addEventListener('click', () => {
+      renderLesson();
+      document.getElementById('lesson-dialog').showModal();
+    });
+    document.getElementById('lesson-close-btn').addEventListener('click', () => document.getElementById('lesson-dialog').close());
+    document.getElementById('lesson-select').addEventListener('change', renderLesson);
+    document.getElementById('lesson-load-btn').addEventListener('click', loadLessonStarter);
+    document.getElementById('lesson-check-btn').addEventListener('click', runLessonTests);
+
+    document.getElementById('import-workspace-btn').addEventListener('click', () => {
+      const input = document.getElementById('workspace-file-input');
+      input.value = '';
+      input.click();
+    });
+    document.getElementById('workspace-file-input').addEventListener('change', async event => {
+      const input = event.currentTarget;
+      try {
+        await importWorkspaceFile(input.files[0]);
+      } catch (error) {
+        console.error('Could not import the CStudio workspace.', error);
+        showToast(`Import failed: ${error.message || String(error)}`, true);
+      } finally {
+        input.value = '';
+      }
+    });
+    document.getElementById('export-workspace-btn').addEventListener('click', () => {
+      try {
+        downloadWorkspace();
+      } catch (error) {
+        showToast(`Export failed: ${error.message || String(error)}`, true);
+      }
+    });
+    document.getElementById('share-workspace-btn').addEventListener('click', () => {
+      try {
+        createWorkspaceShareLink();
+      } catch (error) {
+        console.error('Could not create a CStudio share link.', error);
+        showToast(`Share link failed: ${error.message || String(error)}`, true);
+      }
+    });
+    document.getElementById('share-close-btn').addEventListener('click', () => document.getElementById('share-dialog').close());
+    document.getElementById('share-copy-btn').addEventListener('click', async () => {
+      const input = document.getElementById('share-url-input');
+      input.select();
+      try {
+        if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error('Clipboard access is unavailable.');
+        await navigator.clipboard.writeText(input.value);
+        showToast('Share link copied.');
+      } catch (error) {
+        showToast('Link selected. Copy it with Ctrl+C (or Command+C).', true);
+      }
+    });
+    document.getElementById('shared-workspace-load-btn').addEventListener('click', () => {
+      if (!state.pendingSharedWorkspace) return;
+      applyWorkspace(state.pendingSharedWorkspace);
+      state.pendingSharedWorkspace = null;
+      clearWorkspaceShareFragment();
+      document.getElementById('shared-workspace-dialog').close();
+      showToast('Shared workspace loaded.');
+    });
+    document.getElementById('shared-workspace-keep-btn').addEventListener('click', () => {
+      state.pendingSharedWorkspace = null;
+      clearWorkspaceShareFragment();
+      document.getElementById('shared-workspace-dialog').close();
+    });
+
+    document.querySelectorAll('[data-example]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.example;
+        state.files['main.c'] = EXAMPLES[key];
+        if (key === 'math') stdinEl.value = '5 12';
+        if (state.activeFile === 'main.c') {
+          codeInput.value = state.files['main.c'];
+          codeInput.setSelectionRange(0, 0);
+          dismissGhost();
+          renderFilesAndTabs();
+          updateEditorLayers();
+          codeInput.focus();
+        } else {
+          switchFile('main.c');
+        }
+        scheduleWorkspaceSave();
+        showToast(`Loaded "${btn.textContent}"`);
+      });
+    });
+
+    // Init
+    window.addEventListener('DOMContentLoaded', () => {
+      restoreWorkspace();
+      if (window.matchMedia('(max-width: 640px)').matches) {
+        document.getElementById('sidebar').classList.add('hidden');
+      }
+      codeInput.value = state.files[state.activeFile];
+      renderFilesAndTabs();
+      updateEditorLayers();
+      renderProblems([]);
+      statusBackend.textContent = `Backend: ${compilerSelect.options[compilerSelect.selectedIndex].text}`;
+      const standard = stdSelect.value.match(/std=(c\d+)/);
+      statusLang.textContent = standard ? standard[1].toUpperCase() : 'C';
+      updateAssistStatus();
+      renderLesson();
+      offerSharedWorkspace();
+      codeInput.focus();
+    });
+    window.addEventListener('beforeunload', saveWorkspace);
+  </script>
+</body>
+</html>

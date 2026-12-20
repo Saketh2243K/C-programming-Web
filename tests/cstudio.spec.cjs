@@ -1,0 +1,251 @@
+const { test, expect } = require('@playwright/test');
+const AxeBuilder = require('@axe-core/playwright').default;
+const fs = require('node:fs/promises');
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+});
+
+test('builds and initializes the editor without runtime errors', async ({ page }) => {
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.goto('/');
+
+  await expect(page.locator('#code-input')).toHaveValue(/^#include <stdio\.h>/);
+  await expect(page.locator('#file-list')).toContainText('main.c');
+  expect(await page.locator('link[rel="stylesheet"]').evaluate(link => Boolean(link.sheet))).toBe(true);
+  expect(await page.evaluate(() => window.CSTUDIO_SUPABASE_CONFIG?.url)).toBe('https://szxkhjnlqzselpzxtgff.supabase.co');
+  expect(pageErrors).toEqual([]);
+});
+
+test('runs a C sample using the local fallback', async ({ page }) => {
+  await page.locator('#compiler-select').selectOption('local');
+  await page.locator('[data-example="hello"]').click();
+  await page.locator('#run-btn').click();
+
+  await expect(page.locator('#panel-output')).toContainText('Hello, World from CStudio!');
+  await expect(page.locator('#exit-badge')).toContainText('Exit 0');
+});
+
+test('requires informed consent before sending a workspace to the compile proxy', async ({ page }) => {
+  let requestCount = 0;
+  let payload;
+  let requestHeaders;
+  await page.route('https://szxkhjnlqzselpzxtgff.supabase.co/functions/v1/compile', async route => {
+    requestCount += 1;
+    payload = route.request().postDataJSON();
+    requestHeaders = route.request().headers();
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ program_output: 'Remote fixture passed', program_error: '', compiler_error: '', status: 0 }),
+    });
+  });
+  await page.locator('[data-example="hello"]').click();
+  await page.locator('#run-btn').click();
+  await expect(page.locator('#remote-consent-dialog')).toBeVisible();
+  await page.locator('#remote-consent-cancel').click();
+  expect(requestCount).toBe(0);
+
+  await page.locator('#run-btn').click();
+  await page.locator('#remote-consent-continue').click();
+  await expect(page.locator('#panel-output')).toContainText('Remote fixture passed');
+  expect(payload.compiler).toBe('gcc-head-c');
+  expect(payload.code).toContain('Hello, World from CStudio!');
+  expect(payload.codes.map(file => file.file)).toEqual(expect.arrayContaining(['node.h', 'data.txt']));
+  expect(requestHeaders.apikey).toBe(await page.evaluate(() => window.CSTUDIO_SUPABASE_CONFIG.publishableKey));
+});
+
+test('shows proxy rate-limit responses without pretending the remote compile succeeded', async ({ page }) => {
+  let requestCount = 0;
+  await page.route('https://szxkhjnlqzselpzxtgff.supabase.co/functions/v1/compile', async route => {
+    requestCount += 1;
+    await route.fulfill({
+      status: 429,
+      headers: { 'Retry-After': '60', 'Access-Control-Expose-Headers': 'Retry-After' },
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Compile request limit reached. Try again shortly.' }),
+    });
+  });
+  await page.locator('[data-example="hello"]').click();
+  await page.locator('#run-btn').click();
+  await page.locator('#remote-consent-continue').click();
+  await expect(page.locator('#panel-output')).toContainText('Rate limit reached');
+  await expect(page.locator('#panel-output')).toContainText('Try again in 60 seconds');
+  await expect(page.locator('#panel-output')).not.toContainText('Fallback (JS)');
+  expect(requestCount).toBe(1);
+});
+
+test('restores edited files and settings after reload', async ({ page }) => {
+  const source = '#include <stdio.h>\nint main(void) { return 7; }';
+  await page.locator('#code-input').fill(source);
+  await page.locator('[data-panel="stdin"]').click();
+  await page.locator('#stdin-input').fill('test input');
+  await page.locator('#compiler-select').selectOption('local');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('cstudio.workspace.v1'))).toContain('test input');
+
+  await page.reload();
+  await expect(page.locator('#code-input')).toHaveValue(source);
+  await expect(page.locator('#stdin-input')).toHaveValue('test input');
+  await expect(page.locator('#compiler-select')).toHaveValue('local');
+});
+
+test('fits a narrow viewport and keeps the explorer toggle usable', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(page.locator('#sidebar')).toBeHidden();
+  const widths = await page.evaluate(() => ({
+    document: document.documentElement.scrollWidth,
+    viewport: window.innerWidth,
+    editor: document.querySelector('#editor-container').getBoundingClientRect().width,
+  }));
+  expect(widths.document).toBe(widths.viewport);
+  expect(widths.editor).toBeGreaterThan(300);
+
+  await page.getByRole('button', { name: 'Toggle Explorer' }).click();
+  await expect(page.locator('#sidebar')).toBeVisible();
+});
+
+test('passes WCAG 2.1 A/AA accessibility checks', async ({ page }) => {
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .analyze();
+
+  expect(results.violations).toEqual([]);
+});
+
+test('completes C identifiers and formats braces outside strings and comments', async ({ page }) => {
+  const editor = page.locator('#code-input');
+  await editor.fill('#include <stdio.h>\nint main(void) {\n    pri');
+  await expect(page.locator('#ghost-layer')).toContainText('ntf');
+  await editor.press('Tab');
+  await expect(editor).toHaveValue(/printf/);
+
+  await editor.fill('int calculate_sum(int a, int b);\nint main(void) {\n    calc');
+  await expect(page.locator('#ghost-layer')).toContainText('ulate_sum');
+  await editor.press('Tab');
+  await expect(editor).toHaveValue(/calculate_sum/);
+
+  const unformatted = '#include <stdio.h>\nint main(void){\nchar *s = "}"; // {\nif (1){\nputs(s);\n}\nreturn 0;\n}\n';
+  await editor.fill(unformatted);
+  await page.locator('#format-btn').click();
+  await expect(editor).toHaveValue(
+    '#include <stdio.h>\nint main(void){\n    char *s = "}"; // {\n    if (1){\n        puts(s);\n    }\n    return 0;\n}\n',
+  );
+});
+
+test('loads a lesson and marks it complete only when all automated cases pass', async ({ page }) => {
+  await page.locator('#compiler-select').selectOption('local');
+  await page.locator('#lessons-btn').click();
+  await page.locator('#lesson-select').selectOption('add-two-numbers');
+  await page.locator('#lesson-load-btn').click();
+  await expect(page.locator('#code-input')).toHaveValue(/TODO/);
+  await expect(page.locator('#lesson-dialog')).toBeHidden();
+  await page.locator('#lessons-btn').click();
+  await page.locator('#lesson-check-btn').click();
+  await expect(page.locator('#lesson-test-results')).toContainText('FAIL · Positive numbers');
+  await expect(page.locator('#lesson-progress')).toContainText('Some tests failed');
+  await page.locator('#lesson-close-btn').click();
+
+  await page.locator('#code-input').fill([
+    '#include <stdio.h>',
+    'int main(void) {',
+    '    int a = 0;',
+    '    int b = 0;',
+    '    scanf("%d %d", &a, &b);',
+    '    printf("%d\\n", a + b);',
+    '    return 0;',
+    '}',
+  ].join('\n'));
+  await page.locator('#lessons-btn').click();
+  await page.locator('#lesson-check-btn').click();
+  await expect(page.locator('#lesson-test-results')).toContainText('PASS · Positive numbers');
+  await expect(page.locator('#lesson-test-results')).toContainText('PASS · Mixed signs');
+  await expect(page.locator('#lesson-progress')).toContainText('All tests passed');
+
+  await page.reload();
+  await page.locator('#lessons-btn').click();
+  await page.locator('#lesson-select').selectOption('add-two-numbers');
+  await expect(page.locator('#lesson-progress')).toContainText('Completed in this workspace');
+});
+
+test('requires remote compiler consent before a lesson sends its test cases', async ({ page }) => {
+  let requestCount = 0;
+  await page.route('https://szxkhjnlqzselpzxtgff.supabase.co/functions/v1/compile', async route => {
+    requestCount += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ program_output: '5\n', program_error: '', compiler_error: '', status: 0 }),
+    });
+  });
+  await page.locator('#lessons-btn').click();
+  await page.locator('#lesson-select').selectOption('add-two-numbers');
+  await page.locator('#lesson-load-btn').click();
+  await page.locator('#code-input').fill('#include <stdio.h>\nint main(void) { return 0; }\n');
+  await page.locator('#lessons-btn').click();
+  await page.locator('#lesson-check-btn').click();
+  await expect(page.locator('#remote-consent-dialog')).toBeVisible();
+  expect(requestCount).toBe(0);
+
+  await page.locator('#remote-consent-continue').click();
+  await expect(page.locator('#lesson-progress')).toContainText('All tests passed');
+  expect(requestCount).toBe(2);
+});
+
+test('exports and imports a validated multi-file workspace JSON file', async ({ page }) => {
+  const mainSource = '#include <stdio.h>\nint main(void) { return 0; }\n';
+  await page.locator('#code-input').fill(mainSource);
+  await page.locator('#new-file-btn').click();
+  await page.locator('#new-file-input').fill('helper.h');
+  await page.locator('#new-file-input').press('Enter');
+  const helperSource = 'int answer(void) { return 42; }\n';
+  await page.locator('#code-input').fill(helperSource);
+
+  const downloadPromise = page.waitForEvent('download');
+  await page.locator('#export-workspace-btn').click();
+  const download = await downloadPromise;
+  const exported = JSON.parse(await fs.readFile(await download.path(), 'utf8'));
+  expect(exported.format).toBe('cstudio-workspace');
+  expect(exported.version).toBe(1);
+  expect(exported.workspace.files).toMatchObject({ 'main.c': mainSource, 'helper.h': helperSource });
+
+  await page.locator('#code-input').fill('changed');
+  await page.locator('#workspace-file-input').setInputFiles({
+    name: 'workspace.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(exported)),
+  });
+  await expect(page.locator('#code-input')).toHaveValue(helperSource);
+  await expect(page.locator('#file-list')).toContainText('main.c');
+  await expect(page.locator('#file-list')).toContainText('helper.h');
+
+  await page.locator('#workspace-file-input').setInputFiles({
+    name: 'invalid.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'cstudio-workspace', version: 1, workspace: { files: { '../bad.c': 'bad' } } })),
+  });
+  await expect(page.locator('#toast')).toContainText('Import failed');
+});
+
+test('creates a share link and requires confirmation before replacing a workspace', async ({ page }) => {
+  const sharedSource = '#include <stdio.h>\nint main(void) { puts("shared"); return 0; }\n';
+  await page.locator('#code-input').fill(sharedSource);
+  await page.locator('#share-workspace-btn').click();
+  await expect(page.locator('#share-dialog')).toBeVisible();
+  const link = await page.locator('#share-url-input').inputValue();
+  expect(link).toMatch(/#workspace=[A-Za-z0-9_-]+$/);
+
+  await page.locator('#share-close-btn').click();
+  await page.locator('#code-input').fill('int main(void) { return 1; }');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('cstudio.workspace.v1'))).toContain('return 1');
+  const sharedPage = await page.context().newPage();
+  await sharedPage.goto(link);
+  await expect(sharedPage.locator('#shared-workspace-dialog')).toBeVisible();
+  await expect(sharedPage.locator('#code-input')).not.toHaveValue(sharedSource);
+  await sharedPage.locator('#shared-workspace-load-btn').click();
+  await expect(sharedPage.locator('#code-input')).toHaveValue(sharedSource);
+  await expect(sharedPage).toHaveURL(/\/$/);
+});
