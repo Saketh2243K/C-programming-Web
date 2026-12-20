@@ -8,6 +8,13 @@ async function createWorkspaceFile(page, name) {
   await page.locator('#new-file-input').press('Enter');
 }
 
+const helloSource = '#include <stdio.h>\nint main(void) { printf("Hello, World from CStudio!\\n"); return 0; }\n';
+
+async function createHelloProgram(page, name = 'hello.c') {
+  await createWorkspaceFile(page, name);
+  await page.locator('#code-input').fill(helloSource);
+}
+
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
@@ -22,6 +29,7 @@ test('builds and initializes the editor without runtime errors', async ({ page }
   await expect(page.locator('#code-input')).toHaveValue('');
   await expect(page.locator('#code-input')).toBeDisabled();
   await expect(page.locator('#file-list')).toContainText('No files yet');
+  await expect(page.locator('[data-example]')).toHaveCount(0);
   await page.locator('#run-btn').click();
   await expect(page.locator('#toast')).toContainText('Create a .c file');
   expect(await page.locator('link[rel="stylesheet"]').evaluate(link => Boolean(link.sheet))).toBe(true);
@@ -29,22 +37,13 @@ test('builds and initializes the editor without runtime errors', async ({ page }
   expect(pageErrors).toEqual([]);
 });
 
-test('runs a C sample using the local fallback', async ({ page }) => {
+test('runs a user-created C file using the local fallback', async ({ page }) => {
+  await createHelloProgram(page);
   await page.locator('#compiler-select').selectOption('local');
-  await page.locator('[data-example="hello"]').click();
   await page.locator('#run-btn').click();
 
   await expect(page.locator('#panel-output')).toContainText('Hello, World from CStudio!');
   await expect(page.locator('#exit-badge')).toContainText('Exit 0');
-});
-
-test('adds example support files only when the matching sample is selected', async ({ page }) => {
-  await page.locator('[data-example="pointers"]').click();
-  await expect(page.locator('#file-list')).toContainText('node.h');
-  await expect(page.locator('#file-list')).not.toContainText('data.txt');
-
-  await page.locator('[data-example="fileio"]').click();
-  await expect(page.locator('#file-list')).toContainText('data.txt');
 });
 
 test('migrates untouched starter files out of older saved workspaces', async ({ page }) => {
@@ -103,7 +102,7 @@ test('requires informed consent before sending a workspace to the compile proxy'
       body: JSON.stringify({ program_output: 'Remote fixture passed', program_error: '', compiler_error: '', status: 0 }),
     });
   });
-  await page.locator('[data-example="hello"]').click();
+  await createHelloProgram(page);
   await page.locator('#run-btn').click();
   await expect(page.locator('#remote-consent-dialog')).toBeVisible();
   await page.locator('#remote-consent-cancel').click();
@@ -132,14 +131,18 @@ test('runs the selected C file as the entry point through the compile proxy', as
   await createWorkspaceFile(page, 'test.c');
   const source = '#include <stdio.h>\nint main(void) { puts("Hello from test.c"); return 0; }\n';
   await page.locator('#code-input').fill(source);
+  await createWorkspaceFile(page, 'other.c');
+  await page.locator('#code-input').fill('int main(void) { return 1; }\n');
+  await createWorkspaceFile(page, 'helper.h');
+  await page.locator('#code-input').fill('#define HELPER_VALUE 42\n');
+  await page.locator('#file-list [data-file="test.c"]').click();
   await page.locator('#run-btn').click();
   await expect(page.locator('#remote-consent-dialog')).toBeVisible();
   await page.locator('#remote-consent-continue').click();
 
   await expect(page.locator('#panel-output')).toContainText('Hello from test.c');
   expect(payload.code).toBe(source);
-  expect(payload.codes.map(file => file.file)).not.toContain('main.c');
-  expect(payload.codes).toEqual([]);
+  expect(payload.codes.map(file => file.file)).toEqual(['helper.h']);
 });
 
 test('runs the selected C file in the local fallback', async ({ page }) => {
@@ -165,7 +168,7 @@ test('identifies Wandbox container startup failures as infrastructure errors', a
       }),
     });
   });
-  await page.locator('[data-example="hello"]').click();
+  await createHelloProgram(page);
   await page.locator('#run-btn').click();
   await page.locator('#remote-consent-continue').click();
 
@@ -186,7 +189,7 @@ test('still identifies source-located UBSan diagnostics', async ({ page }) => {
       }),
     });
   });
-  await page.locator('[data-example="hello"]').click();
+  await createHelloProgram(page);
   await page.locator('#run-btn').click();
   await page.locator('#remote-consent-continue').click();
 
@@ -201,7 +204,7 @@ test('identifies external compiler timeouts separately from C errors', async ({ 
       body: JSON.stringify({ error: 'The external compiler service timed out.' }),
     });
   });
-  await page.locator('[data-example="hello"]').click();
+  await createHelloProgram(page);
   await page.locator('#run-btn').click();
   await page.locator('#remote-consent-continue').click();
 
@@ -220,7 +223,7 @@ test('shows proxy rate-limit responses without pretending the remote compile suc
       body: JSON.stringify({ error: 'Compile request limit reached. Try again shortly.' }),
     });
   });
-  await page.locator('[data-example="hello"]').click();
+  await createHelloProgram(page);
   await page.locator('#run-btn').click();
   await page.locator('#remote-consent-continue').click();
   await expect(page.locator('#panel-output')).toContainText('Rate limit reached');
@@ -231,7 +234,7 @@ test('shows proxy rate-limit responses without pretending the remote compile suc
 
 test('restores edited files and settings after reload', async ({ page }) => {
   const source = '#include <stdio.h>\nint main(void) { return 7; }';
-  await createWorkspaceFile(page, 'main.c');
+  await createWorkspaceFile(page, 'workspace.c');
   await page.locator('#code-input').fill(source);
   await page.locator('[data-panel="stdin"]').click();
   await page.locator('#stdin-input').fill('test input');
@@ -269,7 +272,7 @@ test('passes WCAG 2.1 A/AA accessibility checks', async ({ page }) => {
 });
 
 test('completes C identifiers and formats braces outside strings and comments', async ({ page }) => {
-  await createWorkspaceFile(page, 'main.c');
+  await createWorkspaceFile(page, 'editor.c');
   const editor = page.locator('#code-input');
   await editor.fill('#include <stdio.h>\nint main(void) {\n    pri');
   await expect(page.locator('#ghost-layer')).toContainText('ntf');
@@ -349,9 +352,9 @@ test('requires remote compiler consent before a lesson sends its test cases', as
 });
 
 test('exports and imports a validated multi-file workspace JSON file', async ({ page }) => {
-  const mainSource = '#include <stdio.h>\nint main(void) { return 0; }\n';
-  await createWorkspaceFile(page, 'main.c');
-  await page.locator('#code-input').fill(mainSource);
+  const projectSource = '#include <stdio.h>\nint main(void) { return 0; }\n';
+  await createWorkspaceFile(page, 'project.c');
+  await page.locator('#code-input').fill(projectSource);
   await page.locator('#new-file-btn').click();
   await page.locator('#new-file-input').fill('helper.h');
   await page.locator('#new-file-input').press('Enter');
@@ -364,7 +367,7 @@ test('exports and imports a validated multi-file workspace JSON file', async ({ 
   const exported = JSON.parse(await fs.readFile(await download.path(), 'utf8'));
   expect(exported.format).toBe('cstudio-workspace');
   expect(exported.version).toBe(1);
-  expect(exported.workspace.files).toMatchObject({ 'main.c': mainSource, 'helper.h': helperSource });
+  expect(exported.workspace.files).toMatchObject({ 'project.c': projectSource, 'helper.h': helperSource });
 
   await page.locator('#code-input').fill('changed');
   await page.locator('#workspace-file-input').setInputFiles({
@@ -373,7 +376,7 @@ test('exports and imports a validated multi-file workspace JSON file', async ({ 
     buffer: Buffer.from(JSON.stringify(exported)),
   });
   await expect(page.locator('#code-input')).toHaveValue(helperSource);
-  await expect(page.locator('#file-list')).toContainText('main.c');
+  await expect(page.locator('#file-list')).toContainText('project.c');
   await expect(page.locator('#file-list')).toContainText('helper.h');
 
   await page.locator('#workspace-file-input').setInputFiles({
@@ -386,7 +389,7 @@ test('exports and imports a validated multi-file workspace JSON file', async ({ 
 
 test('creates a share link and requires confirmation before replacing a workspace', async ({ page }) => {
   const sharedSource = '#include <stdio.h>\nint main(void) { puts("shared"); return 0; }\n';
-  await createWorkspaceFile(page, 'main.c');
+  await createWorkspaceFile(page, 'share.c');
   await page.locator('#code-input').fill(sharedSource);
   await page.locator('#share-workspace-btn').click();
   await expect(page.locator('#share-dialog')).toBeVisible();

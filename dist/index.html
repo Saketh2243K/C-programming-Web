@@ -256,18 +256,6 @@
       <!-- File List -->
       <div id="file-list" class="flex-1 overflow-y-auto py-1 space-y-0.5"></div>
 
-      <!-- Quick Examples -->
-      <div class="border-t border-vscode-border p-2.5">
-        <div class="text-[10px] font-semibold uppercase tracking-wider text-vscode-muted mb-1.5">Sample Programs</div>
-        <div class="flex flex-col gap-1">
-          <button data-example="loop" class="text-left text-xs px-2 py-1 rounded bg-emerald-950/40 border border-emerald-500/30 hover:bg-emerald-900/50 text-emerald-200 transition cursor-pointer">Interactive Loop (sum until 0)</button>
-          <button data-example="pointers" class="text-left text-xs px-2 py-1 rounded hover:bg-vscode-hover text-vscode-text transition cursor-pointer">Pointers &amp; malloc Demo</button>
-          <button data-example="structs" class="text-left text-xs px-2 py-1 rounded hover:bg-vscode-hover text-vscode-text transition cursor-pointer">Structs &amp; Arrays</button>
-          <button data-example="fileio" class="text-left text-xs px-2 py-1 rounded hover:bg-vscode-hover text-vscode-text transition cursor-pointer">Virtual File I/O (fopen)</button>
-          <button data-example="math" class="text-left text-xs px-2 py-1 rounded hover:bg-vscode-hover text-vscode-text transition cursor-pointer">Math &amp; Stdin (-lm)</button>
-          <button data-example="hello" class="text-left text-xs px-2 py-1 rounded hover:bg-vscode-hover text-vscode-text transition cursor-pointer">Hello World</button>
-        </div>
-      </div>
     </aside>
 
     <!-- EDITOR + BOTTOM PANEL -->
@@ -426,7 +414,7 @@
   <dialog id="remote-consent-dialog" class="w-full rounded-lg p-5 shadow-2xl" aria-labelledby="remote-consent-title" aria-describedby="remote-consent-description">
     <h2 id="remote-consent-title" class="mb-2 text-base font-semibold text-white">Remote compilation privacy</h2>
     <p id="remote-consent-description" class="mb-4 text-sm leading-relaxed">
-      Continuing sends your C source, workspace files, compiler flags, and stdin to CStudio's Supabase compile proxy, which forwards them to Wandbox for compilation and execution. Both are external services. Do not submit passwords, access tokens, or other private data. The local JS fallback runs in this browser but supports only a small subset of C.
+      Continuing sends the selected .c file, non-C supporting files, compiler flags, and stdin to CStudio's Supabase compile proxy, which forwards them to Wandbox for compilation and execution. Other .c files in the workspace are not sent. Both are external services. Do not submit passwords, access tokens, or other private data. The local JS fallback runs in this browser but supports only a small subset of C.
     </p>
     <div class="flex flex-wrap justify-end gap-2">
       <button id="remote-consent-cancel" type="button" class="rounded bg-vscode-active px-3 py-2 text-sm text-white hover:bg-[#46464d]">Cancel</button>
@@ -436,11 +424,8 @@
 
   <script src="./supabase-config.js"></script>
   <script>
-    // =========================================================
-    // 1. DEFAULT WORKSPACE & EXAMPLES
-    // =========================================================
-    const EXAMPLES = {
-      loop: `#include <stdio.h>
+    const LEGACY_STARTER_FILES = {
+      'main.c': `#include <stdio.h>
 
 int main(void) {
     int num = 0;
@@ -461,106 +446,9 @@ int main(void) {
     return 0;
 }
 `,
-      structs: `#include <stdio.h>
-#include <string.h>
-
-typedef struct {
-    int roll;
-    char name[24];
-    float marks;
-} Student;
-
-int main(void) {
-    Student cls[3] = {
-        {101, "Aarav", 91.5f},
-        {102, "Diya",  87.0f},
-        {103, "Rohan", 95.2f}
+      'node.h': `#ifndef NODE_H\n#define NODE_H\n\ntypedef struct {\n    int id;\n    double score;\n    char label[16];\n} Node;\n\n#endif\n`,
+      'data.txt': `CStudio virtual file\nLine 2: fopen() works on Wandbox!\nLine 3: Edit me in the Explorer.\n`,
     };
-
-    printf("Roll | Name   | Marks\\n");
-    printf("-----+--------+------\\n");
-    for (int i = 0; i < 3; i++) {
-        printf("%-4d | %-6s | %.1f\\n", cls[i].roll, cls[i].name, cls[i].marks);
-    }
-    return 0;
-}
-`,
-      pointers: `#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include "node.h"
-
-int main(void) {
-    // Dynamic memory allocation + struct pointer demo
-    int count = 3;
-    Node *list = (Node *)malloc(count * sizeof(Node));
-    if (!list) {
-        fprintf(stderr, "Memory allocation failed!\\n");
-        return 1;
-    }
-
-    const char *names[] = {"Alpha", "Beta", "Gamma"};
-    for (int i = 0; i < count; i++) {
-        list[i].id = i + 1;
-        list[i].score = (i + 1) * 32.5;
-        strncpy(list[i].label, names[i], sizeof(list[i].label) - 1);
-        list[i].label[sizeof(list[i].label) - 1] = '\\0';
-    }
-
-    printf("=== Pointer & Struct Demo (Real GCC/Clang) ===\\n");
-    for (Node *p = list; p < list + count; p++) {
-        printf("[%d] %-6s | score = %.1f | addr = %p\\n",
-               p->id, p->label, p->score, (void *)p);
-    }
-
-    free(list);
-    return 0;
-}
-`,
-      fileio: `#include <stdio.h>
-
-int main(void) {
-    FILE *fp = fopen("data.txt", "r");
-    if (!fp) {
-        fprintf(stderr, "Could not open data.txt\\n");
-        return 1;
-    }
-
-    char line[128];
-    int n = 1;
-    printf("Reading virtual file data.txt:\\n");
-    while (fgets(line, sizeof(line), fp)) {
-        printf("%2d: %s", n++, line);
-    }
-    fclose(fp);
-    return 0;
-}
-`,
-      math: `#include <stdio.h>
-#include <math.h>
-
-int main(void) {
-    double a = 3.0, b = 4.0;
-    printf("Enter two sides (default 3 4): ");
-    if (scanf("%lf %lf", &a, &b) != 2) {
-        fprintf(stderr, "(Using defaults 3.0 and 4.0)\\n");
-    }
-    double c = sqrt(a * a + b * b);
-    printf("Hypotenuse = %.4f\\n", c);
-    return 0;
-}
-`,
-      hello: `#include <stdio.h>
-
-int main(void) {
-    printf("Hello, World from CStudio!\\n");
-    return 0;
-}
-`
-    };
-
-    const DEFAULT_NODE_HEADER = `#ifndef NODE_H\n#define NODE_H\n\ntypedef struct {\n    int id;\n    double score;\n    char label[16];\n} Node;\n\n#endif\n`;
-    const DEFAULT_DATA_FILE = `CStudio virtual file\nLine 2: fopen() works on Wandbox!\nLine 3: Edit me in the Explorer.\n`;
 
     const LESSONS = [
       {
@@ -780,7 +668,7 @@ int main(void) {
 
     function removeUnmodifiedStarterFiles(workspace) {
       let changed = false;
-      if (workspace.files['main.c'] === EXAMPLES.loop) {
+      if (workspace.files['main.c'] === LEGACY_STARTER_FILES['main.c']) {
         delete workspace.files['main.c'];
         changed = true;
       }
@@ -789,11 +677,11 @@ int main(void) {
         .filter(([name]) => name.toLowerCase().endsWith('.c'))
         .map(([, code]) => code)
         .join('\n');
-      if (workspace.files['node.h'] === DEFAULT_NODE_HEADER && !/#include\s*["<]node\.h[">]/i.test(cSources)) {
+      if (workspace.files['node.h'] === LEGACY_STARTER_FILES['node.h'] && !/#include\s*["<]node\.h[">]/i.test(cSources)) {
         delete workspace.files['node.h'];
         changed = true;
       }
-      if (workspace.files['data.txt'] === DEFAULT_DATA_FILE && !/data\.txt/i.test(cSources)) {
+      if (workspace.files['data.txt'] === LEGACY_STARTER_FILES['data.txt'] && !/data\.txt/i.test(cSources)) {
         delete workspace.files['data.txt'];
         changed = true;
       }
@@ -1417,8 +1305,7 @@ int main(void) {
     function getEntrySourceFile() {
       if (state.activeFile && state.activeFile.toLowerCase().endsWith('.c')) return state.activeFile;
       const fileNames = Object.keys(state.files);
-      return fileNames.find(name => name.toLowerCase() === 'main.c')
-        || fileNames.find(name => name.toLowerCase().endsWith('.c'))
+      return fileNames.find(name => name.toLowerCase().endsWith('.c'))
         || '';
     }
 
@@ -1444,7 +1331,7 @@ int main(void) {
       const primaryFile = getEntrySourceFile();
       const primaryCode = state.files[primaryFile] ?? '';
       const extraCodes = Object.entries(state.files)
-        .filter(([name]) => name !== primaryFile && !(primaryFile !== 'main.c' && name === 'main.c'))
+        .filter(([name]) => name !== primaryFile && !name.toLowerCase().endsWith('.c'))
         .map(([file, code]) => ({ file, code }));
 
       const options = buildCompilerOptions();
@@ -1728,7 +1615,7 @@ int main(void) {
       runBtnLabel.textContent = 'Running...';
       runMetaEl.textContent = `Compiling with ${compilerSelect.value}...`;
       setExitBadge(null);
-      outputEl.innerHTML = `<div class="text-sky-400 text-xs animate-pulse">Sending workspace (${Object.keys(state.files).length} files) to ${escapeHtml(compilerSelect.value)} (12s guard)...</div>`;
+      outputEl.innerHTML = `<div class="text-sky-400 text-xs animate-pulse">Compiling ${escapeHtml(entryFile)} and its supporting files with ${escapeHtml(compilerSelect.value)} (12s guard)...</div>`;
 
       try {
         if (wantsInteractive) {
@@ -1812,8 +1699,8 @@ int main(void) {
 
     function loadLessonStarter() {
       const lesson = selectedLesson();
-      state.files['main.c'] = lesson.starter;
-      state.activeFile = 'main.c';
+      state.files['lesson.c'] = lesson.starter;
+      state.activeFile = 'lesson.c';
       stdinEl.value = lesson.tests[0].stdin;
       codeInput.value = lesson.starter;
       codeInput.setSelectionRange(0, 0);
@@ -1821,7 +1708,7 @@ int main(void) {
       renderFilesAndTabs();
       updateEditorLayers();
       scheduleWorkspaceSave();
-      document.getElementById('lesson-test-results').textContent = 'Starter loaded into main.c.';
+      document.getElementById('lesson-test-results').textContent = 'Starter loaded into lesson.c.';
       document.getElementById('lesson-dialog').close();
       codeInput.focus();
     }
@@ -2323,32 +2210,6 @@ int main(void) {
       state.pendingSharedWorkspace = null;
       clearWorkspaceShareFragment();
       document.getElementById('shared-workspace-dialog').close();
-    });
-
-    document.querySelectorAll('[data-example]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const key = btn.dataset.example;
-        state.files['main.c'] = EXAMPLES[key];
-        if (key === 'pointers' && !Object.prototype.hasOwnProperty.call(state.files, 'node.h')) {
-          state.files['node.h'] = DEFAULT_NODE_HEADER;
-        }
-        if (key === 'fileio' && !Object.prototype.hasOwnProperty.call(state.files, 'data.txt')) {
-          state.files['data.txt'] = DEFAULT_DATA_FILE;
-        }
-        if (key === 'math') stdinEl.value = '5 12';
-        if (state.activeFile === 'main.c') {
-          codeInput.value = state.files['main.c'];
-          codeInput.setSelectionRange(0, 0);
-          dismissGhost();
-          renderFilesAndTabs();
-          updateEditorLayers();
-          codeInput.focus();
-        } else {
-          switchFile('main.c');
-        }
-        scheduleWorkspaceSave();
-        showToast(`Loaded "${btn.textContent}"`);
-      });
     });
 
     // Init
