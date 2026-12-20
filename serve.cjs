@@ -8,6 +8,7 @@ const contentTypes = {
   '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
 };
 
 http.createServer((request, response) => {
@@ -36,5 +37,5 @@ http.createServer((request, response) => {
     response.end(content);
   });
 }).listen(port, '127.0.0.1', () => {
-  console.log(`CStudio test server listening on http://127.0.0.1:${port}`);
+  console.log(`KRYTH CStudio test server listening on http://127.0.0.1:${port}`);
 });

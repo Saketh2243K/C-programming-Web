@@ -1,4 +1,4 @@
-# CStudio
+# KRYTH CStudio
 
 ## Build
 
@@ -30,15 +30,15 @@ The test command rebuilds and serves `dist/` automatically.
 - **Format** adjusts structural indentation while ignoring braces inside comments and string/character literals. It does not reflow expressions or replace `clang-format`.
 - **Lessons** includes starter programs (loaded into `lesson.c`) and exact stdin/stdout tests. Choose Local Fallback for offline practice; it supports only a subset of C. GCC/Clang lesson checks use the remote compiler and send each test input through the Supabase proxy to Wandbox after consent.
 - **Import / Export** uses a versioned JSON workspace file. Imports are limited to 2 MB, 50 files, and 1 MB of combined source.
-- **Share** creates a URL-fragment link for workspaces up to 12 KB encoded. Anyone with the link can read its source; the fragment is not sent to CStudio's web server. Loading a link requires an explicit confirmation and replaces the current workspace.
+- **Share** creates a URL-fragment link for workspaces up to 12 KB encoded. Anyone with the link can read its source; the fragment is not sent to KRYTH CStudio's web server. Loading a link requires an explicit confirmation and replaces the current workspace.
 
 ## Privacy and compiler service
 
-The workspace is saved in the current browser's local storage. When a user chooses GCC or Clang, the selected C source file, supporting workspace files, compiler flags, and stdin are sent to the CStudio Supabase Edge Function, which forwards the compile request to Wandbox. CStudio asks for confirmation before the first remote run in each page session. Do not enter secrets in the IDE.
+The workspace is saved in the current browser's local storage. When a user chooses GCC or Clang, the selected C source file, supporting workspace files, compiler flags, and stdin are sent to the KRYTH CStudio Supabase Edge Function, which forwards the compile request to Wandbox. KRYTH CStudio asks for confirmation before the first remote run in each page session. Do not enter secrets in the IDE.
 
 The local JavaScript fallback is a limited teaching/demo runner, not a complete C compiler. GCC/Clang compilation requires an internet connection and availability of Wandbox.
 
-Share links contain workspace data in the URL fragment. The fragment is not sent to CStudio's web host, but anyone with the link can read the encoded source. The Supabase URL and publishable key in `supabase-config.js` are public client configuration; never put a Supabase secret/service-role key in the static site.
+Share links contain workspace data in the URL fragment. The fragment is not sent to KRYTH CStudio's web host, but anyone with the link can read the encoded source. The Supabase URL and publishable key in `supabase-config.js` are public client configuration; never put a Supabase secret/service-role key in the static site.
 
 ## Supabase compile proxy setup
 
@@ -54,7 +54,7 @@ The frontend is wired to call the Supabase Edge Function at `/functions/v1/compi
    supabase db push
    ```
 
-3. Generate a private HMAC key locally with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. In Supabase Dashboard → Edge Functions → Secrets, set `RATE_LIMIT_HMAC_KEY` to that value and set `CSTUDIO_ALLOWED_ORIGIN` to the exact HTTPS origin where CStudio will be hosted (no trailing slash). Do not send the HMAC key here. For local function development, use a local-only origin such as `http://127.0.0.1:4173`.
+3. Generate a private HMAC key locally with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. In Supabase Dashboard → Edge Functions → Secrets, set `RATE_LIMIT_HMAC_KEY` to that value and set `CSTUDIO_ALLOWED_ORIGIN` to the exact HTTPS origin where KRYTH CStudio will be hosted (no trailing slash). Do not send the HMAC key here. For local function development, use a local-only origin such as `http://127.0.0.1:4173`.
 4. Deploy the function:
 
    ```sh

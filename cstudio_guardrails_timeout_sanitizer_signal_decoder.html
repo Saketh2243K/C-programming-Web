@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>CStudio — Online C IDE & Real GCC/Clang Compiler</title>
+  <title>KRYTH CStudio — Online C IDE &amp; Real GCC/Clang Compiler</title>
+  <link rel="icon" type="image/svg+xml" href="./kryth-mark.svg" />
   <link rel="stylesheet" href="./styles.css" />
   <style>
     * { box-sizing: border-box; }
@@ -147,10 +148,12 @@
         gap: 0.25rem;
       }
       #app-brand {
-        gap: 0.3rem;
+        gap: 0.25rem;
         padding-right: 0.35rem;
         flex-shrink: 0;
       }
+      #app-logo { width: 24px; height: 24px; }
+      #app-brand-label { font-size: 12px; }
       #toggle-sidebar-btn, #run-btn, #stop-clear-btn {
         min-height: 40px;
         flex-shrink: 0;
@@ -260,8 +263,8 @@
     <div id="primary-toolbar" class="flex flex-wrap items-center gap-2 min-w-0">
       <!-- Brand -->
       <div id="app-brand" class="flex items-center gap-2 pr-2 border-r border-vscode-border">
-        <div class="w-6 h-6 rounded-md bg-vscode-accent flex items-center justify-center font-mono font-bold text-white text-xs shadow">C</div>
-        <span id="app-brand-label" class="font-semibold text-sm tracking-tight text-white">CStudio</span>
+        <img id="app-logo" src="./kryth-mark.svg" alt="" class="w-7 h-7 shrink-0" />
+        <span id="app-brand-label" class="font-semibold text-sm tracking-tight text-white">KRYTH CStudio</span>
       </div>
 
       <!-- Mobile sidebar toggle -->
@@ -443,7 +446,7 @@
           <!-- Output View -->
           <div id="panel-output" class="space-y-2">
             <div class="text-vscode-muted text-xs">
-              Welcome to <strong class="text-white">CStudio</strong>! Compile with GCC/Clang through the Supabase proxy, or try the limited local JS fallback. Workspaces auto-save in this browser. Remote runs send your source, workspace files, and stdin to the proxy and Wandbox; don't include secrets. Click <strong class="text-emerald-400">Run</strong> or press <kbd class="px-1 py-0.5 rounded bg-vscode-active text-white text-[11px]">Ctrl+Enter</kbd>.
+              Welcome to <strong class="text-white">KRYTH CStudio</strong>! Compile with GCC/Clang through the Supabase proxy, or try the limited local JS fallback. Workspaces auto-save in this browser. Remote runs send your source, workspace files, and stdin to the proxy and Wandbox; don't include secrets. Click <strong class="text-emerald-400">Run</strong> or press <kbd class="px-1 py-0.5 rounded bg-vscode-active text-white text-[11px]">Ctrl+Enter</kbd>.
             </div>
           </div>
 
@@ -456,7 +459,7 @@
 
           <!-- Stdin View -->
           <div id="panel-stdin" class="hidden h-full flex flex-col gap-2">
-            <p class="text-[11px] font-sans text-vscode-muted"><strong>Batch Stdin:</strong> Paste multi-line input here to run all at once. If this box is empty and <strong>Interactive</strong> is checked, CStudio runs in Interactive Terminal Mode for <code class="text-amber-300">scanf()</code> / <code class="text-amber-300">fgets()</code> / <code class="text-amber-300">getchar()</code>.</p>
+            <p class="text-[11px] font-sans text-vscode-muted"><strong>Batch Stdin:</strong> Paste multi-line input here to run all at once. If this box is empty and <strong>Interactive</strong> is checked, KRYTH CStudio runs in Interactive Terminal Mode for <code class="text-amber-300">scanf()</code> / <code class="text-amber-300">fgets()</code> / <code class="text-amber-300">getchar()</code>.</p>
             <textarea id="stdin-input" placeholder="e.g.&#10;12 30&#10;Hello" aria-label="Batch standard input" class="flex-1 w-full bg-[#1e1e1e] border border-vscode-border focus:border-vscode-accent rounded-md p-2.5 text-xs font-mono text-white outline-none resize-none"></textarea>
           </div>
 
@@ -483,7 +486,7 @@
     </div>
   </footer>
 
-  <input id="workspace-file-input" type="file" accept=".json,application/json" class="hidden" aria-label="Choose a CStudio workspace JSON file" />
+  <input id="workspace-file-input" type="file" accept=".json,application/json" class="hidden" aria-label="Choose a KRYTH CStudio workspace JSON file" />
 
   <dialog id="lesson-dialog" class="w-full rounded-lg p-5 shadow-2xl" aria-labelledby="lesson-title">
     <div class="mb-4 flex items-start justify-between gap-4">
@@ -512,7 +515,7 @@
 
   <dialog id="share-dialog" class="w-full rounded-lg p-5 shadow-2xl" aria-labelledby="share-title">
     <h2 id="share-title" class="mb-2 text-base font-semibold text-white">Share this workspace</h2>
-    <p class="mb-3 text-sm leading-relaxed">Anyone with this link can read the included source and workspace files. The workspace is encoded in the URL fragment; CStudio's web server does not receive it. Do not share secrets.</p>
+    <p class="mb-3 text-sm leading-relaxed">Anyone with this link can read the included source and workspace files. The workspace is encoded in the URL fragment; KRYTH CStudio's web server does not receive it. Do not share secrets.</p>
     <label for="share-url-input" class="mb-1 block text-xs font-medium text-vscode-muted">Share link</label>
     <input id="share-url-input" type="text" readonly class="w-full rounded border border-vscode-border bg-vscode-bg px-2 py-2 text-xs text-white" />
     <div class="mt-3 flex justify-end gap-2">
@@ -536,7 +539,7 @@
   <dialog id="remote-consent-dialog" class="w-full rounded-lg p-5 shadow-2xl" aria-labelledby="remote-consent-title" aria-describedby="remote-consent-description">
     <h2 id="remote-consent-title" class="mb-2 text-base font-semibold text-white">Remote compilation privacy</h2>
     <p id="remote-consent-description" class="mb-4 text-sm leading-relaxed">
-      Continuing sends the selected .c file, non-C supporting files, compiler flags, and stdin to CStudio's Supabase compile proxy, which forwards them to Wandbox for compilation and execution. Other .c files in the workspace are not sent. Both are external services. Do not submit passwords, access tokens, or other private data. The local JS fallback runs in this browser but supports only a small subset of C.
+      Continuing sends the selected .c file, non-C supporting files, compiler flags, and stdin to KRYTH CStudio's Supabase compile proxy, which forwards them to Wandbox for compilation and execution. Other .c files in the workspace are not sent. Both are external services. Do not submit passwords, access tokens, or other private data. The local JS fallback runs in this browser but supports only a small subset of C.
     </p>
     <div class="flex flex-wrap justify-end gap-2">
       <button id="remote-consent-cancel" type="button" class="rounded bg-vscode-active px-3 py-2 text-sm text-white hover:bg-[#46464d]">Cancel</button>
@@ -576,15 +579,15 @@ int main(void) {
       {
         id: 'hello-output',
         title: '1. First program: exact output',
-        description: 'Use printf to print exactly "Hello, CStudio!" followed by a newline. Automated checking compares both output and exit status.',
+        description: 'Use printf to print exactly "Hello, KRYTH CStudio!" followed by a newline. Automated checking compares both output and exit status.',
         starter: `#include <stdio.h>
 
 int main(void) {
-    // TODO: print Hello, CStudio! followed by a newline.
+    // TODO: print Hello, KRYTH CStudio! followed by a newline.
     return 0;
 }
 `,
-        tests: [{ label: 'Greeting', stdin: '', expected: 'Hello, CStudio!\n' }],
+        tests: [{ label: 'Greeting', stdin: '', expected: 'Hello, KRYTH CStudio!\n' }],
       },
       {
         id: 'add-two-numbers',
@@ -728,7 +731,7 @@ int main(void) {
           completedLessons: state.completedLessons,
         }));
       } catch (error) {
-        console.error('Could not save the CStudio workspace locally.', error);
+        console.error('Could not save the KRYTH CStudio workspace locally.', error);
         showToast('Workspace autosave failed. Download important files to keep a copy.', true);
       }
     }
@@ -846,7 +849,7 @@ int main(void) {
       try {
         serialized = localStorage.getItem(workspaceStorageKey);
       } catch (error) {
-        console.error('Could not read the saved CStudio workspace.', error);
+        console.error('Could not read the saved KRYTH CStudio workspace.', error);
         showToast('Browser storage is unavailable; this workspace will not persist.', true);
         return;
       }
@@ -856,7 +859,7 @@ int main(void) {
         const workspace = normalizeWorkspace(JSON.parse(serialized));
         applyWorkspace(workspace, removeUnmodifiedStarterFiles(workspace));
       } catch (error) {
-        console.error('Could not restore the saved CStudio workspace.', error);
+        console.error('Could not restore the saved KRYTH CStudio workspace.', error);
         showToast('Saved workspace could not be restored; starting with a blank workspace.', true);
       }
     }
@@ -1975,7 +1978,7 @@ int main(void) {
 
     function createWorkspaceShareLink() {
       if (!/^https?:$/.test(window.location.protocol)) {
-        throw new Error('Share links require CStudio to be served over HTTP or HTTPS. Use Export for a local file copy.');
+        throw new Error('Share links require KRYTH CStudio to be served over HTTP or HTTPS. Use Export for a local file copy.');
       }
       const token = encodeWorkspaceToken(workspaceEnvelope());
       if (token.length > MAX_SHARE_TOKEN_LENGTH) {
@@ -2319,7 +2322,7 @@ int main(void) {
       try {
         await importWorkspaceFile(input.files[0]);
       } catch (error) {
-        console.error('Could not import the CStudio workspace.', error);
+        console.error('Could not import the KRYTH CStudio workspace.', error);
         showToast(`Import failed: ${error.message || String(error)}`, true);
       } finally {
         input.value = '';
@@ -2336,7 +2339,7 @@ int main(void) {
       try {
         createWorkspaceShareLink();
       } catch (error) {
-        console.error('Could not create a CStudio share link.', error);
+        console.error('Could not create a KRYTH CStudio share link.', error);
         showToast(`Share link failed: ${error.message || String(error)}`, true);
       }
     });

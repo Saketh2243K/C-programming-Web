@@ -8,7 +8,7 @@ async function createWorkspaceFile(page, name) {
   await page.locator('#new-file-input').press('Enter');
 }
 
-const helloSource = '#include <stdio.h>\nint main(void) { printf("Hello, World from CStudio!\\n"); return 0; }\n';
+const helloSource = '#include <stdio.h>\nint main(void) { printf("Hello, World from KRYTH CStudio!\\n"); return 0; }\n';
 
 async function createHelloProgram(page, name = 'hello.c') {
   await createWorkspaceFile(page, name);
@@ -26,6 +26,9 @@ test('builds and initializes the editor without runtime errors', async ({ page }
   page.on('pageerror', error => pageErrors.push(error.message));
   await page.goto('/');
 
+  await expect(page).toHaveTitle(/KRYTH CStudio/);
+  await expect(page.locator('#app-brand-label')).toHaveText('KRYTH CStudio');
+  expect(await page.locator('#app-logo').evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
   await expect(page.locator('#code-input')).toHaveValue('');
   await expect(page.locator('#code-input')).toBeDisabled();
   await expect(page.locator('#file-list')).toContainText('No files yet');
@@ -50,7 +53,7 @@ test('runs a user-created C file using the local fallback', async ({ page }) => 
   expect(resizedPanelHeight).toBeGreaterThan(panelHeight);
   await page.locator('#run-btn').click();
 
-  await expect(page.locator('#panel-output')).toContainText('Hello, World from CStudio!');
+  await expect(page.locator('#panel-output')).toContainText('Hello, World from KRYTH CStudio!');
   await expect(page.locator('#exit-badge')).toContainText('Exit 0');
 });
 
@@ -120,7 +123,7 @@ test('requires informed consent before sending a workspace to the compile proxy'
   await page.locator('#remote-consent-continue').click();
   await expect(page.locator('#panel-output')).toContainText('Remote fixture passed');
   expect(payload.compiler).toBe('gcc-head-c');
-  expect(payload.code).toContain('Hello, World from CStudio!');
+  expect(payload.code).toContain('Hello, World from KRYTH CStudio!');
   expect(payload.codes).toEqual([]);
   expect(requestHeaders.apikey).toBe(await page.evaluate(() => window.CSTUDIO_SUPABASE_CONFIG.publishableKey));
 });
@@ -287,7 +290,7 @@ test('supports phone-width editing, explorer navigation, and running a file', as
   await expect(page.locator('#sidebar')).toBeHidden();
   await page.locator('#compiler-select').selectOption('local');
   await page.locator('#run-btn').click();
-  await expect(page.locator('#panel-output')).toContainText('Hello, World from CStudio!');
+  await expect(page.locator('#panel-output')).toContainText('Hello, World from KRYTH CStudio!');
 });
 
 test('passes WCAG 2.1 A/AA accessibility checks', async ({ page }) => {
